@@ -79,7 +79,7 @@ final class ConnectPlayback implements ConnectManager.Listener,ConnectSessionPla
     }
 
     boolean preparing(){return preparing;}
-    void close(){closed=true;handler.removeCallbacksAndMessages(null);manager.stop();}
+    void close(){closed=true;handler.removeCallbacksAndMessages(null);manager.stop();api.close();}
     private void publish(){
         if(closed||preparing||!manager.enabled()||player.getCurrentMediaItem()==null)return;
         if(state!=null&&!state.isNull("active_device_id")&&!state.optString("active_device_id").isEmpty()&&!manager.deviceId().equals(state.optString("active_device_id")))return;

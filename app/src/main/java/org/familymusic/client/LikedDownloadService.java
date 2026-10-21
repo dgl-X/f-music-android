@@ -151,5 +151,5 @@ public final class LikedDownloadService extends Service {
     }
 
     @Nullable @Override public IBinder onBind(Intent intent) { return null; }
-    @Override public void onDestroy() { executor.shutdownNow(); super.onDestroy(); }
+    @Override public void onDestroy() { executor.shutdownNow();if(offline!=null)offline.finish(); super.onDestroy(); }
 }

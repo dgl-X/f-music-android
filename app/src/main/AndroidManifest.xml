@@ -15,6 +15,7 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.FamilyMusic"
         android:usesCleartextTraffic="false">
+        <activity android:name=".ServerSettingsActivity" android:exported="false" />
         <activity
             android:name=".MainActivity"
             android:exported="true">

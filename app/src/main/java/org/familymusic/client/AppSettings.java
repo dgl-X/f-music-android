@@ -22,6 +22,7 @@ final class AppSettings {
     String downloadQuality() { return values.getString("download_quality", "original"); }
     long sleepDeadline() { return values.getLong("sleep_deadline", 0); }
     boolean loudnessNormalization() { return values.getBoolean("loudness_normalization", false); }
+    String libraryScope() { String value=values.getString("library_scope","all");return java.util.List.of("all","local","remote").contains(value)?value:"all"; }
     void putBoolean(String key, boolean value) { values.edit().putBoolean(key, value).apply(); }
     void putLong(String key, long value) { values.edit().putLong(key, value).apply(); }
     void putInt(String key, int value) { values.edit().putInt(key, value).apply(); }

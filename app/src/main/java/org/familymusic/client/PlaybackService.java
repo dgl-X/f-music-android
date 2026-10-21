@@ -38,6 +38,14 @@ public final class PlaybackService extends MediaSessionService {
     private MediaSession mediaSession;
     private ExoPlayer audioPlayer;
     private ConnectPlayback connectPlayback;
+    private PlaybackListeningStatistics listeningStatistics;
+    static void pauseListeningStatistics(int generation){if(activeInstance!=null&&activeInstance.listeningStatistics!=null)activeInstance.listeningStatistics.pauseCollection(generation);}
+    static void refreshListeningStatistics(){if(activeInstance!=null&&activeInstance.listeningStatistics!=null)activeInstance.listeningStatistics.refreshCollection();}
+    static void pauseForSettingsPreview(){
+        PlaybackService service=activeInstance;
+        if(service!=null&&service.audioPlayer!=null&&service.connectPlayback!=null
+            &&service.connectPlayback.systemDestination()==ConnectCommandRouter.Destination.LOCAL)service.audioPlayer.pause();
+    }
     static ConnectManager connectManager(){return activeInstance==null||activeInstance.connectPlayback==null?null:activeInstance.connectPlayback.manager;}
     static org.json.JSONObject connectSnapshot(){return activeInstance==null||activeInstance.connectPlayback==null?new org.json.JSONObject():activeInstance.connectPlayback.snapshot();}
     static Track connectTrack(String id){return activeInstance==null||activeInstance.connectPlayback==null?null:activeInstance.connectPlayback.track(id);}
@@ -234,6 +242,7 @@ public final class PlaybackService extends MediaSessionService {
         });
         registerNetworkLogging();
         connectPlayback=new ConnectPlayback(this,player);
+        listeningStatistics=new PlaybackListeningStatistics(this,player,connectPlayback);
         Intent intent = new Intent(this, MainActivity.class);
         PendingIntent pendingIntent = PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         ConnectSessionPlayer sessionPlayer=new ConnectSessionPlayer(player,connectPlayback);
@@ -505,6 +514,7 @@ public final class PlaybackService extends MediaSessionService {
     }
 
     @Override public void onDestroy() {
+        if(listeningStatistics!=null)listeningStatistics.close();
         if(connectPlayback!=null)connectPlayback.close();
         if (activeInstance == this) activeInstance = null;
         cancelPrefetch();

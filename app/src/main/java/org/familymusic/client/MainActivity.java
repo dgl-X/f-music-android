@@ -116,6 +116,7 @@ public final class MainActivity extends AppCompatActivity implements TrackAdapte
     private ImageView nowCover;
     private Dialog playerDialog;
     private Dialog settingsDialog;
+    private ActivityResultLauncher<Intent> serverSettingsLauncher;
     private Dialog queueDialog;
     private Dialog playlistDialog;
     private ImageView fullCover;
@@ -140,11 +141,12 @@ public final class MainActivity extends AppCompatActivity implements TrackAdapte
     private String queueSource = "Очередь";
     private String searchQuery = "";
     private RecyclerView trackList;
-    private int trackOffset;
-    private int trackTotal;
-    private boolean trackHasMore;
-    private boolean trackLoading;
     private int trackLoadGeneration;
+    private ListController libraryLists;
+    private final Set<ReadScope> readScopes = new HashSet<>();
+    private ReadScope navigationReads;
+    private final Set<Dialog> readDialogs = new HashSet<>();
+    private boolean uiClosed;
     private int queueBuildGeneration;
     private final Handler searchHandler = new Handler(Looper.getMainLooper());
     private final Handler progressHandler = new Handler(Looper.getMainLooper());
@@ -204,6 +206,7 @@ public final class MainActivity extends AppCompatActivity implements TrackAdapte
         images = new ImageLoader(this);
         offline = new OfflineStore(this);
         settings = new AppSettings(this);
+        serverSettingsLauncher=getActivityResultRegistry().register("server-settings",this,new ActivityResultContracts.StartActivityForResult(),result->{if(api.hasSession()&&!showingLogin)showSettings();});
         smartCacheCatalog = new SmartCacheCatalog(this);
         audioPicker = registerForActivityResult(new ActivityResultContracts.OpenMultipleDocuments(), uris -> {
             if (uris.isEmpty()) return;
@@ -223,7 +226,7 @@ public final class MainActivity extends AppCompatActivity implements TrackAdapte
             UploadService.resume(this);
             if (offline.hasTracks() || smartCacheCatalog.hasEntries()) {
                 downloadedOnly = true; likedOnly = false; showLibrary();
-                api.get("/me", new UiCallback() {
+                sessionGet("/me", new UiCallback() {
                     @Override void ok(JSONObject json) { downloadedOnly = false; likedOnly = true; updateTabs(); loadTracks(); }
                     @Override void fail(String message) { /* Offline library is already usable. */ }
                     @Override void failStatus(int status, String message) {
@@ -237,7 +240,7 @@ public final class MainActivity extends AppCompatActivity implements TrackAdapte
     }
 
     private void verifySession() {
-        api.get("/me", new UiCallback() {
+        sessionGet("/me", new UiCallback() {
             @Override void ok(JSONObject json) { showLibrary(); }
             @Override void fail(String message) {
                 if (offline.hasTracks() || smartCacheCatalog.hasEntries()) { downloadedOnly = true; likedOnly = false; showLibrary(); }
@@ -252,6 +255,10 @@ public final class MainActivity extends AppCompatActivity implements TrackAdapte
 
     private void showLogin() {
         if (showingLogin) return;
+        trackLoadGeneration++;
+        if (libraryLists != null) { libraryLists.close(); libraryLists = null; }
+        for (ReadScope scope : new ArrayList<>(readScopes)) scope.close();
+        for (Dialog dialog : new ArrayList<>(readDialogs)) dialog.dismiss();
         showingLogin = true;
         if (connectManager != null) connectManager.stop();
         disconnectController();
@@ -302,8 +309,6 @@ public final class MainActivity extends AppCompatActivity implements TrackAdapte
             try {
                 api.setOrigin(server.getText().toString());
                 server.setText(api.origin());
-                images = new ImageLoader(this);
-                offline = new OfflineStore(this);
             } catch (Exception invalid) { error.setText(invalid.getMessage()); return; }
             login.setEnabled(false); login.setText("Входим…"); error.setText("");
             JSONObject body = new JSONObject();
@@ -313,7 +318,7 @@ public final class MainActivity extends AppCompatActivity implements TrackAdapte
                 body.put("device_name", Build.MANUFACTURER + " " + Build.MODEL);
                 body.put("client_name", "Family Music Android " + appVersion());
             } catch (Exception ignored) {}
-            api.post("/login", body, new UiCallback() {
+            api.post("/login", body, new UiCallback(true) {
                 @Override void ok(JSONObject json) { showLibrary(); }
                 @Override void fail(String message) { login.setEnabled(true); login.setText("Войти  →"); error.setText(message); }
             });
@@ -326,6 +331,8 @@ public final class MainActivity extends AppCompatActivity implements TrackAdapte
 
     private void showLibrary() {
         showingLogin = false;
+        if(images!=null)images.close();images=new ImageLoader(this);
+        if (libraryLists != null) { libraryLists.close(); libraryLists = null; }
         disconnectController();
         if (!initialTabApplied && !downloadedOnly) {
             String tab = settings.startTab(); if (tab.equals("last")) tab = settings.lastTab();
@@ -389,7 +396,7 @@ public final class MainActivity extends AppCompatActivity implements TrackAdapte
         list.setAdapter(adapter);
         list.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
-                if (dy > 0 && trackHasMore && !trackLoading && listLayout.findLastVisibleItemPosition() >= adapter.getItemCount() - 18) loadTrackPage(false);
+                if (dy > 0 && libraryLists != null && libraryLists.hasMore() && !libraryLists.loading() && listLayout.findLastVisibleItemPosition() >= adapter.getItemCount() - 18) libraryLists.next();
             }
         });
         screen.addView(header);
@@ -423,6 +430,7 @@ public final class MainActivity extends AppCompatActivity implements TrackAdapte
             @Override public void beforeTextChanged(CharSequence value, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence value, int start, int before, int count) {
                 searchQuery = value.toString().trim();
+                cancelLibraryRequest();
                 searchHandler.removeCallbacksAndMessages(null);
                 searchHandler.postDelayed(() -> loadTracks(), 350);
             }
@@ -437,7 +445,8 @@ public final class MainActivity extends AppCompatActivity implements TrackAdapte
     }
 
     private void showRecommendations() {
-        api.get("/recommendations", new UiCallback() {
+        ReadScope scope = newNavigationScope();
+        scope.get("/recommendations", new UiCallback() {
             @Override void ok(JSONObject json) {
                 Dialog dialog = new Dialog(MainActivity.this); dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
                 LinearLayout screen = column(); screen.setPadding(dp(14), dp(8), dp(14), dp(18));
@@ -459,18 +468,19 @@ public final class MainActivity extends AppCompatActivity implements TrackAdapte
                     for (int trackIndex=0;trackIndex<tracks.size();trackIndex++) { int selectedIndex=trackIndex; Track track=tracks.get(trackIndex); LinearLayout card=column(); card.setPadding(dp(5),dp(5),dp(5),dp(8)); card.setBackground(round(Color.rgb(25,28,35),15)); ImageView cover=new ImageView(MainActivity.this); cover.setScaleType(ImageView.ScaleType.CENTER_CROP); cover.setImageResource(R.drawable.ic_music_note); cover.setBackground(round(Color.rgb(38,42,52),13)); cover.setClipToOutline(true); if(!track.coverUrl.isEmpty())images.load(track.coverUrl,cover); TextView name=label(track.title,14,Color.WHITE); name.setTypeface(null,android.graphics.Typeface.BOLD); name.setSingleLine(true); name.setEllipsize(android.text.TextUtils.TruncateAt.END); TextView artist=label(track.artist,12,Color.rgb(167,171,182)); artist.setSingleLine(true); artist.setEllipsize(android.text.TextUtils.TruncateAt.END); card.addView(cover,new LinearLayout.LayoutParams(dp(128),dp(128))); card.addView(name,margin(dp(128),dp(24),2,8,2,0)); card.addView(artist,margin(dp(128),dp(22),2,0,2,0)); card.setOnClickListener(v->{if(controller==null){toast("Плеер ещё подключается");return;}dialog.dismiss();startQueue(tracks,selectedIndex,track,true,sourceName);}); row.addView(card,margin(dp(138),dp(192),0,0,10,0)); }
                     playAll.setOnClickListener(v->{if(tracks.isEmpty())return;if(controller==null){toast("Плеер ещё подключается");return;}dialog.dismiss();startQueue(tracks,0,tracks.get(0),true,sourceName);}); content.addView(horizontal,new LinearLayout.LayoutParams(-1,dp(198)));
                 }
-                screen.addView(scroll,new LinearLayout.LayoutParams(-1,0,1)); close.setOnClickListener(v->dialog.dismiss()); dialog.setContentView(screen); dialog.show(); if(dialog.getWindow()!=null){dialog.getWindow().setLayout(-1,-1);dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);} applySystemInsets(screen);
+                screen.addView(scroll,new LinearLayout.LayoutParams(-1,0,1)); close.setOnClickListener(v->dialog.dismiss()); ownReadDialog(dialog,scope);dialog.setContentView(screen); dialog.show(); if(dialog.getWindow()!=null){dialog.getWindow().setLayout(-1,-1);dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);} applySystemInsets(screen);
             }
-            @Override void fail(String message) { toast(message); }
+            @Override void fail(String message) { scope.close(); toast(message); }
         });
     }
 
     private void showCatalogBrowser(){
-        api.get("/catalog",new UiCallback(){@Override void ok(JSONObject json){
+        ReadScope scope=newNavigationScope();
+        scope.get("/catalog",new UiCallback(){@Override void ok(JSONObject json){
             Dialog dialog=new Dialog(MainActivity.this);dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);LinearLayout screen=column();screen.setPadding(dp(14),dp(8),dp(14),dp(18));LinearLayout top=new LinearLayout(MainActivity.this);top.setGravity(Gravity.CENTER_VERTICAL);Button close=smallButton("‹");close.setTextSize(28);TextView heading=label("Медиатека",22,Color.WHITE);heading.setTypeface(null,android.graphics.Typeface.BOLD);heading.setGravity(Gravity.CENTER);Button forYou=smallButton("✦");forYou.setContentDescription("Для вас");top.addView(close,new LinearLayout.LayoutParams(dp(52),dp(52)));top.addView(heading,new LinearLayout.LayoutParams(0,dp(52),1));top.addView(forYou,new LinearLayout.LayoutParams(dp(52),dp(52)));screen.addView(top);ScrollView scroll=new ScrollView(MainActivity.this);LinearLayout content=column();scroll.addView(content);screen.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
             JSONArray artists=json.optJSONArray("artists"),albums=json.optJSONArray("albums");content.addView(sectionTitle("ИСПОЛНИТЕЛИ"));if(artists!=null)for(int i=0;i<artists.length();i++)addCatalogRow(content,artists.optJSONObject(i),false,dialog);content.addView(sectionTitle("АЛЬБОМЫ"));if(albums!=null)for(int i=0;i<albums.length();i++)addCatalogRow(content,albums.optJSONObject(i),true,dialog);
-            close.setOnClickListener(v->dialog.dismiss());forYou.setOnClickListener(v->{dialog.dismiss();showRecommendations();});dialog.setContentView(screen);dialog.show();if(dialog.getWindow()!=null){dialog.getWindow().setLayout(-1,-1);dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);}applySystemInsets(screen);
-        }@Override void fail(String message){toast(message);}});
+            close.setOnClickListener(v->dialog.dismiss());forYou.setOnClickListener(v->{dialog.dismiss();showRecommendations();});ownReadDialog(dialog,scope);dialog.setContentView(screen);dialog.show();if(dialog.getWindow()!=null){dialog.getWindow().setLayout(-1,-1);dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);}applySystemInsets(screen);
+        }@Override void fail(String message){scope.close();toast(message);}});
     }
 
     private void showAlbumBrowser(){
@@ -478,11 +488,46 @@ public final class MainActivity extends AppCompatActivity implements TrackAdapte
     }
 
     private void showCatalogSections(String initialView){
+        ReadScope catalogScope=newNavigationScope();
         Dialog dialog=new Dialog(this);dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);LinearLayout screen=column();screen.setPadding(dp(14),dp(8),dp(14),dp(18));LinearLayout top=new LinearLayout(this);top.setGravity(Gravity.CENTER_VERTICAL);Button close=smallButton("‹");close.setTextSize(28);TextView heading=label("Каталог",22,Color.WHITE);heading.setTypeface(null,android.graphics.Typeface.BOLD);heading.setGravity(Gravity.CENTER);top.addView(close,new LinearLayout.LayoutParams(dp(52),dp(52)));top.addView(heading,new LinearLayout.LayoutParams(0,dp(52),1));top.addView(new View(this),new LinearLayout.LayoutParams(dp(52),dp(52)));screen.addView(top);LinearLayout sections=new LinearLayout(this);sections.setPadding(dp(4),dp(3),dp(4),dp(3));sections.setBackground(round(Color.rgb(25,28,35),13));Button albums=smallButton("Альбомы"),artists=smallButton("Исполнители");sections.addView(albums,new LinearLayout.LayoutParams(0,dp(44),1));sections.addView(artists,new LinearLayout.LayoutParams(0,dp(44),1));screen.addView(sections,margin(-1,dp(50),0,4,0,8));
         EditText search=input("Название альбома или исполнитель",false);search.setTextSize(14);screen.addView(search,margin(-1,dp(46),0,0,0,8));TextView state=label("Загрузка…",13,Color.rgb(167,171,182));screen.addView(state,margin(-1,dp(30),4,0,4,4));ScrollView scroll=new ScrollView(this);LinearLayout content=column();scroll.addView(content);screen.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        class CatalogLoader { int generation,offset,total;boolean loading;String query="",view=initialView.equals("artists")?"artists":"albums";void select(String nextView){if(!nextView.equals(view)||content.getChildCount()>0)catalogScrollPositions.put(view,scroll.getScrollY());view=nextView;albums.setTextColor(view.equals("albums")?Color.rgb(255,77,115):Color.WHITE);artists.setTextColor(view.equals("artists")?Color.rgb(255,77,115):Color.WHITE);albums.setBackground(round(view.equals("albums")?Color.rgb(57,31,43):Color.TRANSPARENT,11));artists.setBackground(round(view.equals("artists")?Color.rgb(57,31,43):Color.TRANSPARENT,11));search.setHint(view.equals("albums")?"Название альбома или исполнитель":"Имя исполнителя");if(search.length()>0)search.setText("");else reset();}void reset(){generation++;offset=0;total=0;loading=false;query=search.getText().toString().trim();content.removeAllViews();next();}void cancel(){catalogScrollPositions.put(view,scroll.getScrollY());generation++;loading=false;}void next(){if(loading||offset>0&&offset>=total)return;loading=true;int request=generation,requestedOffset=offset;String requestView=view;state.setText(requestedOffset==0?"Загрузка…":"Загружаем ещё…");api.get("/catalog?view="+requestView+"&limit=50&offset="+requestedOffset+(query.isEmpty()?"":"&q="+Uri.encode(query)),new UiCallback(){@Override void ok(JSONObject json){if(request!=generation||!dialog.isShowing()||!requestView.equals(view))return;loading=false;JSONArray items=json.optJSONArray("items");int count=items==null?0:items.length();if(requestedOffset==0)content.removeAllViews();if(items!=null)for(int i=0;i<items.length();i++){JSONObject item=items.optJSONObject(i);if(view.equals("albums"))addAlbumCard(content,item,dialog);else addArtistCard(content,item,dialog);}offset=requestedOffset+count;total=json.optInt("total",offset);state.setText(total==0?(view.equals("albums")?"Альбомы не найдены":"Исполнители не найдены"):"Показано "+offset+" из "+total);scroll.post(()->{if(requestedOffset==0)scroll.scrollTo(0,catalogScrollPositions.getOrDefault(view,0));if(offset<total&&content.getHeight()-scroll.getScrollY()<=scroll.getHeight()+dp(320))next();});}@Override void fail(String message){if(request==generation){loading=false;state.setText(message);}}});}}CatalogLoader loader=new CatalogLoader();Runnable refresh=loader::reset;
+        class CatalogLoader {
+            String view=initialView.equals("artists")?"artists":"albums";
+            final Runnable refresh=this::reset;
+            final ListController lists=new ListController(catalogScope,new ListController.Listener(){
+                public void loading(boolean first,boolean retained){
+                    if(first&&!retained)content.removeAllViews();state.setOnClickListener(null);
+                    state.setText(first?"Загрузка…":"Загружаем ещё…");
+                }
+                public void loaded(List<JSONObject> items,boolean first,int offset,int total,boolean hasMore){
+                    if(first)content.removeAllViews();
+                    for(JSONObject item:items){if(view.equals("albums"))addAlbumCard(content,item,dialog);else addArtistCard(content,item,dialog);}
+                    state.setText(total==0?(view.equals("albums")?"Альбомы не найдены":"Исполнители не найдены"):"Показано "+offset+" из "+total);
+                    scroll.post(()->{if(!dialog.isShowing())return;if(first)scroll.scrollTo(0,catalogScrollPositions.getOrDefault(view,0));if(hasMore&&content.getHeight()-scroll.getScrollY()<=scroll.getHeight()+dp(320))next();});
+                }
+                public void failed(int code,String message,boolean retained){
+                    if(code==401){api.clearSession();dialog.dismiss();showLogin();return;}
+                    state.setText((code==403?"Недостаточно прав":message)+" · Нажми, чтобы повторить");state.setOnClickListener(v->lists.retry());
+                }
+            });
+            void select(String nextView){
+                searchHandler.removeCallbacks(refresh);lists.invalidate();
+                if(!nextView.equals(view)||content.getChildCount()>0)catalogScrollPositions.put(view,scroll.getScrollY());
+                view=nextView;albums.setTextColor(view.equals("albums")?Color.rgb(255,77,115):Color.WHITE);artists.setTextColor(view.equals("artists")?Color.rgb(255,77,115):Color.WHITE);
+                albums.setBackground(round(view.equals("albums")?Color.rgb(57,31,43):Color.TRANSPARENT,11));artists.setBackground(round(view.equals("artists")?Color.rgb(57,31,43):Color.TRANSPARENT,11));
+                search.setHint(view.equals("albums")?"Название альбома или исполнитель":"Имя исполнителя");
+                if(search.length()>0)search.setText("");else reset();
+            }
+            void reset(){String query=search.getText().toString().trim(),selected=view;
+                String base="/catalog?view="+selected+"&limit=50"+(query.isEmpty()?"":"&q="+Uri.encode(query));
+                lists.load(new ListController.Source(base,offset->base+"&offset="+offset));
+            }
+            void cancel(){catalogScrollPositions.put(view,scroll.getScrollY());lists.close();}
+            void next(){lists.next();}
+        }
+        CatalogLoader loader=new CatalogLoader();Runnable refresh=loader.refresh;
         albums.setOnClickListener(v->loader.select("albums"));artists.setOnClickListener(v->loader.select("artists"));
-        scroll.setOnScrollChangeListener((view,x,y,oldX,oldY)->{catalogScrollPositions.put(loader.view,y);if(y>oldY&&content.getHeight()-y<=scroll.getHeight()+dp(320))loader.next();});search.addTextChangedListener(new TextWatcher(){@Override public void beforeTextChanged(CharSequence value,int start,int count,int after){}@Override public void onTextChanged(CharSequence value,int start,int before,int count){catalogScrollPositions.put(loader.view,0);searchHandler.removeCallbacks(refresh);searchHandler.postDelayed(refresh,300);}@Override public void afterTextChanged(Editable value){}});close.setOnClickListener(v->dialog.dismiss());dialog.setOnDismissListener(v->{loader.cancel();searchHandler.removeCallbacks(refresh);updateTabs();});dialog.setContentView(screen);dialog.show();if(dialog.getWindow()!=null){dialog.getWindow().setLayout(-1,-1);dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);}applySystemInsets(screen);setNavActive(albumsButton,true);loader.select(initialView);
+        scroll.setOnScrollChangeListener((view,x,y,oldX,oldY)->{catalogScrollPositions.put(loader.view,y);if(y>oldY&&content.getHeight()-y<=scroll.getHeight()+dp(320))loader.next();});search.addTextChangedListener(new TextWatcher(){@Override public void beforeTextChanged(CharSequence value,int start,int count,int after){}@Override public void onTextChanged(CharSequence value,int start,int before,int count){loader.lists.invalidate();catalogScrollPositions.put(loader.view,0);searchHandler.removeCallbacks(refresh);searchHandler.postDelayed(refresh,300);}@Override public void afterTextChanged(Editable value){}});close.setOnClickListener(v->dialog.dismiss());readDialogs.add(dialog);dialog.setOnDismissListener(v->{readDialogs.remove(dialog);loader.cancel();searchHandler.removeCallbacks(refresh);updateTabs();});dialog.setContentView(screen);dialog.show();if(dialog.getWindow()!=null){dialog.getWindow().setLayout(-1,-1);dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);}applySystemInsets(screen);setNavActive(albumsButton,true);loader.select(initialView);
     }
 
     private void addAlbumCard(LinearLayout content,JSONObject item,Dialog parent){
@@ -513,14 +558,15 @@ public final class MainActivity extends AppCompatActivity implements TrackAdapte
     private void showCollectionPage(String artist,String album,long artistId){showCollectionPage(artist,album,artistId,0);}
     private void showCollectionPage(String artist,String album,long artistId,long albumId){showCollectionPage(artist,album,artistId,albumId,"");}
     private void showCollectionPage(String artist,String album,long artistId,long albumId,String returnToCatalog){
-        String path="/tracks?queue=1&limit=10000&sort="+(album.isEmpty()?"popular":"album")+"&artist="+Uri.encode(artist)+(album.isEmpty()&&artistId>0?"&artist_id="+artistId:"")+(album.isEmpty()?"":"&album="+Uri.encode(album))+(albumId>0?"&album_id="+albumId:"");api.get(path,new UiCallback(){@Override void ok(JSONObject json){
+        ReadScope scope=newNavigationScope();
+        String path="/tracks?queue=1&limit=10000&sort="+(album.isEmpty()?"popular":"album")+"&artist="+Uri.encode(artist)+(album.isEmpty()&&artistId>0?"&artist_id="+artistId:"")+(album.isEmpty()?"":"&album="+Uri.encode(album))+(albumId>0?"&album_id="+albumId:"");scope.get(path,new UiCallback(){@Override void ok(JSONObject json){
             List<Track> loadedTracks=tracksFrom(json),tracks=new ArrayList<>();if(album.isEmpty()&&artistId>0){for(Track track:loadedTracks)if(!"featured".equals(track.artistRole))tracks.add(track);for(Track track:loadedTracks)if("featured".equals(track.artistRole))tracks.add(track);}else tracks.addAll(loadedTracks);Dialog dialog=new Dialog(MainActivity.this);dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);LinearLayout screen=column();screen.setPadding(dp(14),dp(8),dp(14),dp(18));LinearLayout top=new LinearLayout(MainActivity.this);top.setGravity(Gravity.CENTER_VERTICAL);Button close=smallButton("‹");close.setTextSize(28);TextView heading=label(album.isEmpty()?artist:album,21,Color.WHITE);heading.setTypeface(null,android.graphics.Typeface.BOLD);heading.setGravity(Gravity.CENTER);top.addView(close,new LinearLayout.LayoutParams(dp(52),dp(52)));top.addView(heading,new LinearLayout.LayoutParams(0,dp(52),1));top.addView(new View(MainActivity.this),new LinearLayout.LayoutParams(dp(52),dp(52)));screen.addView(top);
             LinearLayout hero=new LinearLayout(MainActivity.this);hero.setGravity(Gravity.CENTER_VERTICAL);hero.setPadding(dp(14),dp(16),dp(14),dp(16));int[] heroColors=album.isEmpty()?new int[]{Color.rgb(82,42,49),Color.rgb(24,24,29)}:new int[]{Color.rgb(76,52,43),Color.rgb(24,24,29)};hero.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,heroColors));ImageView art=new ImageView(MainActivity.this);art.setScaleType(ImageView.ScaleType.CENTER_CROP);art.setImageResource(R.drawable.ic_music_note);if(album.isEmpty()){GradientDrawable circle=new GradientDrawable();circle.setShape(GradientDrawable.OVAL);circle.setColor(Color.rgb(38,42,52));art.setBackground(circle);}else art.setBackground(round(Color.rgb(38,42,52),14));art.setClipToOutline(true);for(Track track:tracks)if(!track.coverUrl.isEmpty()){images.load(track.coverUrl,art);break;}LinearLayout info=column();info.setBackgroundColor(Color.TRANSPARENT);TextView title=label(album.isEmpty()?artist:album,22,Color.WHITE);title.setTypeface(null,android.graphics.Typeface.BOLD);long seconds=0;for(Track track:tracks)seconds+=(long)track.durationSeconds;final long totalSeconds=seconds;TextView meta=label((album.isEmpty()?"Исполнитель":artist)+" · "+tracks.size()+" треков · "+Math.max(1,totalSeconds/60)+" мин.",13,Color.rgb(205,199,202));LinearLayout actions=new LinearLayout(MainActivity.this);Button play=button("▶ Слушать"),shuffle=smallButton("Перемешать");actions.addView(play,new LinearLayout.LayoutParams(0,dp(46),1));actions.addView(shuffle,margin(dp(125),dp(46),8,0,0,0));info.addView(title);info.addView(meta,margin(-1,-2,0,5,0,8));info.addView(actions);hero.addView(art,new LinearLayout.LayoutParams(dp(112),dp(112)));LinearLayout.LayoutParams infoParams=new LinearLayout.LayoutParams(0,-2,1);infoParams.setMargins(dp(14),0,0,0);hero.addView(info,infoParams);screen.addView(hero,margin(-1,-2,0,8,0,12));if(!album.isEmpty()){Button downloadAlbum=smallButton("↓  Скачать альбом");downloadAlbum.setOnClickListener(v->bulkDownload(tracks));screen.addView(downloadAlbum,margin(-1,dp(46),0,0,0,8));}
             ScrollView scroll=new ScrollView(MainActivity.this);LinearLayout list=column(),relatedAlbums=column();scroll.addView(list);if(album.isEmpty()&&artistId>0){relatedAlbums.setVisibility(View.GONE);list.addView(relatedAlbums);}boolean hasPrimary=false;for(Track item:tracks)if(!"featured".equals(item.artistRole)){hasPrimary=true;break;}list.addView(sectionTitle(album.isEmpty()?(hasPrimary?"ПОПУЛЯРНЫЕ ТРЕКИ":"С УЧАСТИЕМ ИСПОЛНИТЕЛЯ"):"ТРЕКИ"));boolean multiDisc=false,featuredSection=!hasPrimary;for(Track item:tracks)if(item.discNumber>1){multiDisc=true;break;}int previousDisc=0;for(int i=0;i<tracks.size();i++){int position=i;Track track=tracks.get(i);if(album.isEmpty()&&!featuredSection&&"featured".equals(track.artistRole)){list.addView(sectionTitle("С УЧАСТИЕМ ИСПОЛНИТЕЛЯ"));featuredSection=true;}int disc=Math.max(1,track.discNumber);if(!album.isEmpty()&&AlbumTrackPresentation.startsDisc(disc,previousDisc,multiDisc))list.addView(sectionTitle(AlbumTrackPresentation.discTitle(disc)));previousDisc=disc;LinearLayout row=new LinearLayout(MainActivity.this);row.setGravity(Gravity.CENTER_VERTICAL);TextView number=label(album.isEmpty()?String.valueOf(i+1):AlbumTrackPresentation.number(track.trackNumber,i+1),13,Color.rgb(140,144,155));number.setGravity(Gravity.CENTER);LinearLayout names=column();TextView trackTitle=label(track.title,15,Color.WHITE);trackTitle.setSingleLine(true);trackTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);TextView detail=label(track.artist+(track.year==null?"":" · "+track.year),12,Color.rgb(167,171,182));names.addView(trackTitle);names.addView(detail);Button like=smallButton(track.liked?"♥":"♡"),download=smallButton(offline.contains(track.id)?"✓":"↓");like.setOnClickListener(v->{boolean next=!track.liked;setTrackLiked(track,next,-1);like.setText(next?"♥":"♡");});download.setOnClickListener(v->{if(offline.contains(track.id)){offline.remove(track.id);download.setText("↓");}else{downloadTrack(track,true);download.setText("…");}});row.addView(number,new LinearLayout.LayoutParams(dp(34),dp(54)));row.addView(names,new LinearLayout.LayoutParams(0,dp(54),1));row.addView(like,new LinearLayout.LayoutParams(dp(44),dp(44)));row.addView(download,new LinearLayout.LayoutParams(dp(44),dp(44)));row.setOnClickListener(v->{dialog.dismiss();startQueue(tracks,position,track,true,(album.isEmpty()?"Исполнитель · ":"Альбом · ")+(album.isEmpty()?artist:album));});list.addView(row);}
-            screen.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));play.setOnClickListener(v->{if(tracks.isEmpty())return;dialog.dismiss();startQueue(tracks,0,tracks.get(0),true,album.isEmpty()?artist:album);});shuffle.setOnClickListener(v->{if(tracks.isEmpty())return;dialog.dismiss();startQueue(tracks,0,tracks.get(0),true,album.isEmpty()?artist:album,true);});close.setOnClickListener(v->{dialog.dismiss();if(returnToCatalog.isEmpty())showCatalogBrowser();else showCatalogSections(returnToCatalog);});dialog.setContentView(screen);dialog.show();if(dialog.getWindow()!=null){dialog.getWindow().setLayout(-1,-1);dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);}applySystemInsets(screen);
-            if(album.isEmpty()&&artistId>0)api.get("/artists/"+artistId,new UiCallback(){@Override void ok(JSONObject card){String image=card.optString("image_url");if(!image.isEmpty())images.load(image,art);meta.setText(card.optInt("track_count")+" треков · "+card.optInt("album_count")+" альбомов · "+card.optInt("featured_count")+" feat. · "+card.optLong("play_count")+" просл.");String bio=card.optString("bio");if(!bio.isEmpty())info.addView(label(bio,13,Color.rgb(220,211,214)),2,margin(-1,-2,0,0,0,9));JSONArray albums=card.optJSONArray("albums");if(albums!=null&&albums.length()>0){relatedAlbums.removeAllViews();addArtistAlbumSection(relatedAlbums,albums,"primary","АЛЬБОМЫ",artist,artistId,dialog);addArtistAlbumSection(relatedAlbums,albums,"featured","С УЧАСТИЕМ",artist,artistId,dialog);relatedAlbums.setVisibility(relatedAlbums.getChildCount()>0?View.VISIBLE:View.GONE);}}@Override void fail(String message){}});
-            if(!album.isEmpty()&&albumId>0)api.get("/albums/"+albumId,new UiCallback(){@Override void ok(JSONObject card){String image=card.optString("image_url");if(!image.isEmpty())images.load(image,art);String albumArtist=card.optString("artist",artist);int year=card.optInt("year");meta.setText(albumArtist+" · "+tracks.size()+" треков · "+Math.max(1,totalSeconds/60)+" мин."+(year>0?" · "+year:""));meta.setTextColor(Color.rgb(255,170,188));meta.setOnClickListener(v->{long linkedArtist=card.optLong("artist_id");dialog.dismiss();showCollectionPage(albumArtist,"",linkedArtist,0,"artists");});String bio=card.optString("bio");if(!bio.isEmpty())info.addView(label(bio,13,Color.rgb(196,199,208)),2,margin(-1,-2,0,0,0,9));}@Override void fail(String message){}});
-        }@Override void fail(String message){toast(message);}});
+            screen.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));play.setOnClickListener(v->{if(tracks.isEmpty())return;dialog.dismiss();startQueue(tracks,0,tracks.get(0),true,album.isEmpty()?artist:album);});shuffle.setOnClickListener(v->{if(tracks.isEmpty())return;dialog.dismiss();startQueue(tracks,0,tracks.get(0),true,album.isEmpty()?artist:album,true);});close.setOnClickListener(v->{dialog.dismiss();if(returnToCatalog.isEmpty())showCatalogBrowser();else showCatalogSections(returnToCatalog);});ownReadDialog(dialog,scope);dialog.setContentView(screen);dialog.show();if(dialog.getWindow()!=null){dialog.getWindow().setLayout(-1,-1);dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);}applySystemInsets(screen);
+            if(album.isEmpty()&&artistId>0)scope.get("/artists/"+artistId,new UiCallback(){@Override void ok(JSONObject card){String image=card.optString("image_url");if(!image.isEmpty())images.load(image,art);meta.setText(card.optInt("track_count")+" треков · "+card.optInt("album_count")+" альбомов · "+card.optInt("featured_count")+" feat. · "+card.optLong("play_count")+" просл.");String bio=card.optString("bio");if(!bio.isEmpty())info.addView(label(bio,13,Color.rgb(220,211,214)),2,margin(-1,-2,0,0,0,9));JSONArray albums=card.optJSONArray("albums");if(albums!=null&&albums.length()>0){relatedAlbums.removeAllViews();addArtistAlbumSection(relatedAlbums,albums,"primary","АЛЬБОМЫ",artist,artistId,dialog);addArtistAlbumSection(relatedAlbums,albums,"featured","С УЧАСТИЕМ",artist,artistId,dialog);relatedAlbums.setVisibility(relatedAlbums.getChildCount()>0?View.VISIBLE:View.GONE);}}@Override void fail(String message){}});
+            if(!album.isEmpty()&&albumId>0)scope.get("/albums/"+albumId,new UiCallback(){@Override void ok(JSONObject card){String image=card.optString("image_url");if(!image.isEmpty())images.load(image,art);String albumArtist=card.optString("artist",artist);int year=card.optInt("year");meta.setText(albumArtist+" · "+tracks.size()+" треков · "+Math.max(1,totalSeconds/60)+" мин."+(year>0?" · "+year:""));meta.setTextColor(Color.rgb(255,170,188));meta.setOnClickListener(v->{long linkedArtist=card.optLong("artist_id");dialog.dismiss();showCollectionPage(albumArtist,"",linkedArtist,0,"artists");});String bio=card.optString("bio");if(!bio.isEmpty())info.addView(label(bio,13,Color.rgb(196,199,208)),2,margin(-1,-2,0,0,0,9));}@Override void fail(String message){}});
+        }@Override void fail(String message){scope.close();toast(message);}});
     }
 
     private View playerBar() {
@@ -643,11 +689,30 @@ public final class MainActivity extends AppCompatActivity implements TrackAdapte
         addSetting(content, "Хранилище и очистка", cacheSummary, () -> openSetting(this::showStorageSettings));
         addSection(content, "ИНТЕРФЕЙС И ВОСПРОИЗВЕДЕНИЕ");
         addSetting(content, "Стартовый раздел", startTabName(settings.startTab()), () -> openSetting(this::chooseStartTab));
+        addSetting(content, "«Все треки» по умолчанию", libraryScopeName(settings.libraryScope()), () -> openSetting(this::chooseLibraryScope));
         addSetting(content, "Таймер сна", sleepTimerName(), () -> openSetting(this::chooseSleepTimer));
         addSection(content, "АККАУНТ");
+        for(String key:java.util.List.of("listening","connect","password")){
+            ServerSettingsCatalog.Section item=ServerSettingsCatalog.find(key);
+            addSetting(content,item.title,key.equals("listening")?"Время, топы, согласие и очистка":"Настройка аккаунта на сервере",()->openSetting(()->openServerSetting(item.key)));
+        }
         addSetting(content, "Устройства", "Активные входы и управление сессиями", () -> openSetting(this::showSessions));
         addSetting(content, "О приложении и диагностика", "Версия и локальные данные", () -> openSetting(this::showDiagnostics));
         addSetting(content, "Сообщить об ошибке", "Описание и журнал плеера", () -> openSetting(this::showProblemReport));
+        LinearLayout serverAdmin=new LinearLayout(this);serverAdmin.setOrientation(LinearLayout.VERTICAL);content.addView(serverAdmin);
+        TextView adminLoading=label("Проверяем доступ к администрированию…",12,Color.GRAY);serverAdmin.addView(adminLoading);
+        final Dialog expectedDialog=settingsDialog;final String expectedOrigin=api.origin(),expectedCookie=api.cookie();
+        api.sessionRequest("GET","/me",null,expectedOrigin,expectedCookie,new ApiClient.Callback(){
+            private boolean current(){return settingsDialog==expectedDialog&&expectedDialog.isShowing()&&expectedOrigin.equals(api.origin())&&expectedCookie.equals(api.cookie());}
+            public void success(JSONObject user){runOnUiThread(()->{
+                if(!current())return;serverAdmin.removeAllViews();if(!ServerSettingsActivity.isAdmin(user))return;
+                addSection(serverAdmin,"АДМИНИСТРИРОВАНИЕ");
+                for(ServerSettingsCatalog.Section item:ServerSettingsCatalog.SECTIONS)if(item.admin&&!item.key.equals("web-statistics"))
+                    addSetting(serverAdmin,item.title,item.web?"Настройки сервера · WEB внутри приложения":"Статистика и настройки сервера",()->openSetting(()->openServerSetting(item.key)));
+            });}
+            public void failure(String message){runOnUiThread(()->{if(current())adminLoading.setText("Администрирование доступно после проверки входа в сети.");});}
+            public void failure(int code,String message){failure(message);}
+        });
         Button logout = menuRow("Выйти из аккаунта"); logout.setTextColor(Color.rgb(255, 100, 120)); logout.setOnClickListener(v -> openSetting(this::confirmLogout)); content.addView(logout, margin(-1, dp(58), 0, 0, 0, 8));
         screen.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         close.setOnClickListener(view -> settingsDialog.dismiss());
@@ -657,6 +722,14 @@ public final class MainActivity extends AppCompatActivity implements TrackAdapte
     }
 
     private void openSetting(Runnable action) { if (settingsDialog != null) settingsDialog.dismiss(); action.run(); }
+    private void openServerSetting(String section){serverSettingsLauncher.launch(new Intent(this,ServerSettingsActivity.class).putExtra(ServerSettingsActivity.EXTRA_SECTION,section));}
+    private String libraryScopeName(String scope){return scope.equals("local")?"Только этот сервер":scope.equals("remote")?"Только федерация":"Общая библиотека";}
+    private void chooseLibraryScope(){
+        String[] values={"all","local","remote"},names={"Общая библиотека","Только этот сервер","Только федерация"};
+        showChoiceScreen("«Все треки» по умолчанию",names,java.util.Arrays.asList(values).indexOf(settings.libraryScope()),index->{
+            settings.putString("library_scope",values[index]);if(!likedOnly&&!downloadedOnly&&!historyMode&&!playlistMode)loadTracks();showSettings();
+        });
+    }
 
     private void showSessions() {
         Dialog dialog = new Dialog(this); dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -892,7 +965,7 @@ public final class MainActivity extends AppCompatActivity implements TrackAdapte
 
     private void confirmLogout() {
         new AlertDialog.Builder(this).setTitle("Выйти из аккаунта?").setNegativeButton("Отмена", null).setPositiveButton("Выйти", (d, w) ->
-                api.post("/logout", new JSONObject(), new UiCallback() {
+                api.post("/logout", new JSONObject(), new UiCallback(true) {
                     @Override void ok(JSONObject json) { api.clearSession(); stopService(new Intent(MainActivity.this, PlaybackService.class)); showLogin(); }
                     @Override void fail(String message) { toast(message); }
                 })).show();
@@ -917,9 +990,11 @@ public final class MainActivity extends AppCompatActivity implements TrackAdapte
     }
 
     private void loadTracks() {
-        trackLoadGeneration++;
-        trackOffset = 0; trackTotal = 0; trackHasMore = false; trackLoading = false;
+        cancelLibraryRequest();
+        status.setOnClickListener(null);
+        final String loadOrigin = api.origin(), loadCookie = api.cookie();
         if (downloadedOnly) {
+            if (libraryLists != null) { libraryLists.close(); libraryLists = null; }
             final int generation = trackLoadGeneration;
             final String query = searchQuery.toLowerCase(java.util.Locale.getDefault());
             status.setText("Проверяем доступную без сети музыку…");
@@ -929,67 +1004,61 @@ public final class MainActivity extends AppCompatActivity implements TrackAdapte
                 for (Track track : savedTracks) available.put(track.id, track);
                 for (Track track : smartCacheCatalog.available(PlaybackCache.get(MainActivity.this))) available.putIfAbsent(track.id, track);
                 runOnUiThread(() -> {
-                if (generation != trackLoadGeneration || !downloadedOnly) return;
+                if (isFinishing() || isDestroyed() || generation != trackLoadGeneration || !downloadedOnly
+                        || !loadOrigin.equals(api.origin()) || !loadCookie.equals(api.cookie())) return;
                 List<Track> tracks = new ArrayList<>();
                 for (Track track : available.values()) {
                     String searchable = (track.title + " " + track.artist + " " + track.album).toLowerCase(java.util.Locale.getDefault());
                     if (query.isEmpty() || searchable.contains(query)) tracks.add(track);
                 }
                 adapter.setTracks(tracks);
-                trackTotal = tracks.size();
                 status.setText(tracks.isEmpty() ? (query.isEmpty() ? "Офлайн-треков пока нет" : "Ничего не найдено") : tracks.size() + " доступно без сети");
                 });
             });
             return;
         }
-        if (historyMode) {
-            status.setText("Загрузка истории…");
-            api.get("/history", new UiCallback() {
-                @Override void ok(JSONObject json) {
-                    List<Track> tracks = new ArrayList<>(); JSONArray items = json.optJSONArray("items");
-                    String query = searchQuery.toLowerCase(java.util.Locale.getDefault());
-                    if (items != null) for (int i = 0; i < items.length(); i++) {
-                        Track track = new Track(items.optJSONObject(i));
-                        if (query.isEmpty() || (track.title + " " + track.artist + " " + track.album).toLowerCase(java.util.Locale.getDefault()).contains(query)) tracks.add(track);
-                    }
-                    adapter.setTracks(tracks); status.setText(tracks.isEmpty() ? "История пока пуста" : tracks.size() + " недавних треков");
-                    trackTotal = tracks.size();
-                }
-                @Override void fail(String message) { status.setText(message); }
-            });
-            return;
+        ensureLibraryLists();
+        final String query = searchQuery.toLowerCase(java.util.Locale.getDefault());
+        if (historyMode) libraryLists.load(new ListController.Source("history:" + query, offset -> "/history", false,
+                item -> query.isEmpty() || (item.optString("title") + " " + item.optString("artist") + " " + item.optString("album")).toLowerCase(java.util.Locale.getDefault()).contains(query)));
+        else {
+            final String path = libraryQuery("newest", false, 0, 100, "");
+            libraryLists.load(new ListController.Source(path, offset -> path.replace("&offset=0&", "&offset=" + offset + "&")));
         }
-        adapter.setTracks(new ArrayList<>()); status.setText("Загрузка…"); loadTrackPage(true);
     }
 
     private String libraryQuery(String sort, boolean queue, int offset, int limit, String seed) {
         String endpoint = playlistMode ? "/tracks" : likedOnly ? "/favorites" : "/library";
-        String path = endpoint + "?sort=" + sort + "&offset=" + offset + "&limit=" + limit + (queue ? "&queue=1" : "") + (playlistMode ? "&playlist_id=" + Uri.encode(activePlaylistId) : !likedOnly ? "&scope=all" : "");
+        String path = endpoint + "?sort=" + sort + "&offset=" + offset + "&limit=" + limit + (queue ? "&queue=1" : "") + (playlistMode ? "&playlist_id=" + Uri.encode(activePlaylistId) : !likedOnly ? "&scope="+settings.libraryScope() : "");
         if (!searchQuery.isEmpty()) path += "&q=" + Uri.encode(searchQuery);
         if (!seed.isEmpty()) path += "&seed=" + Uri.encode(seed);
         return path;
     }
 
-    private void loadTrackPage(boolean first) {
-        if (downloadedOnly || historyMode || trackLoading || !first && !trackHasMore) return;
-        final int generation = trackLoadGeneration, requestedOffset = first ? 0 : trackOffset;
-        trackLoading = true;
-        api.get(libraryQuery("newest", false, requestedOffset, 100, ""), new UiCallback() {
-            @Override void ok(JSONObject json) {
-                if (generation != trackLoadGeneration) return;
-                List<Track> tracks = new ArrayList<>();
-                JSONArray items = json.optJSONArray("items");
-                if (items != null) for (int i = 0; i < items.length(); i++) tracks.add(new Track(items.optJSONObject(i)));
-                if (first) adapter.setTracks(tracks); else adapter.appendTracks(tracks);
-                trackOffset = requestedOffset + tracks.size(); trackTotal = json.optInt("total", trackOffset); trackHasMore = json.optBoolean("has_more", trackOffset < trackTotal); trackLoading = false;
-                status.setText(trackTotal == 0 ? (!searchQuery.isEmpty() ? "Ничего не найдено" : playlistMode ? "В этом плейлисте пока нет треков" : likedOnly ? "Здесь появятся отмеченные сердечком треки" : "Медиатека пуста") : "Показано " + trackOffset + " из " + trackTotal);
-                if (collectionMeta != null && likedOnly) collectionMeta.setText(trackTotal == 0 ? "Здесь появятся любимые песни" : trackTotal + " " + trackWord(trackTotal));
+    private void ensureLibraryLists() {
+        if (libraryLists != null) return;
+        libraryLists = new ListController(newReadScope(), new ListController.Listener() {
+            public void loading(boolean first, boolean retained) {
+                if (first && !retained) adapter.setTracks(new ArrayList<>());
+                status.setOnClickListener(null);
+                status.setText(historyMode ? "Загрузка истории…" : first ? "Загрузка…" : "Загружаем ещё…");
             }
-            @Override void fail(String message) {
-                if (generation != trackLoadGeneration) return; trackLoading = false;
-                if (offline.hasTracks() || smartCacheCatalog.hasEntries()) {
+            public void loaded(List<JSONObject> items, boolean first, int offset, int total, boolean hasMore) {
+                List<Track> tracks = new ArrayList<>();
+                for (JSONObject item : items) tracks.add(new Track(item));
+                if (first) adapter.setTracks(tracks); else adapter.appendTracks(tracks);
+                status.setText(historyMode ? (tracks.isEmpty() ? "История пока пуста" : tracks.size() + " недавних треков")
+                    : total == 0 ? (!searchQuery.isEmpty() ? "Ничего не найдено" : playlistMode ? "В этом плейлисте пока нет треков" : likedOnly ? "Здесь появятся отмеченные сердечком треки" : "Медиатека пуста") : "Показано " + offset + " из " + total);
+                if (collectionMeta != null && likedOnly) collectionMeta.setText(total == 0 ? "Здесь появятся любимые песни" : total + " " + trackWord(total));
+            }
+            public void failed(int code, String message, boolean retained) {
+                if (code == 401) { api.clearSession(); showLogin(); return; }
+                if (code == 0 && !retained && (offline.hasTracks() || smartCacheCatalog.hasEntries())) {
                     historyMode = false; playlistMode = false; downloadedOnly = true; likedOnly = false; updateTabs(); loadTracks();
-                } else status.setText(message);
+                } else {
+                    status.setText((code == 403 ? "Недостаточно прав" : message) + " · Нажми, чтобы повторить");
+                    status.setOnClickListener(view -> { if (libraryLists != null) libraryLists.retry(); });
+                }
             }
         });
     }
@@ -1134,8 +1203,9 @@ public final class MainActivity extends AppCompatActivity implements TrackAdapte
         if (downloadedOnly) return "Офлайн";
         if (historyMode) return "Недавно слушали";
         if (playlistMode) return "Плейлист · " + activePlaylistTitle;
-        if (!searchQuery.isEmpty()) return "Поиск · " + searchQuery;
-        return likedOnly ? "Мне нравится" : "Все треки";
+        String scopeSuffix=!likedOnly&&!settings.libraryScope().equals("all")?" · "+libraryScopeName(settings.libraryScope()):"";
+        if (!searchQuery.isEmpty()) return "Поиск · " + searchQuery+scopeSuffix;
+        return likedOnly ? "Мне нравится" : "Все треки"+scopeSuffix;
     }
 
     @Override public void toggleLike(Track track, int position) {
@@ -1193,17 +1263,20 @@ public final class MainActivity extends AppCompatActivity implements TrackAdapte
     }
 
     private void downloadTrack(Track track, boolean notifyUser) {
+        final String ownerOrigin=api.origin(),ownerCookie=api.cookie();
         if (offline.contains(track.id) || !downloadsInProgress.add(track.id)) return;
         if (adapter != null) adapter.setDownloading(track.id, true);
         if (notifyUser) toast("Скачивание началось");
         offline.download(track, api.cookie(), settings.downloadQuality(), new OfflineStore.Callback() {
             @Override public void done() { runOnUiThread(() -> {
                 downloadsInProgress.remove(track.id);
+                if(uiClosed||!ownerOrigin.equals(api.origin())||!ownerCookie.equals(api.cookie()))return;
                 if (adapter != null) adapter.setDownloading(track.id, false);
                 if (notifyUser) toast("Трек доступен без интернета");
             }); }
             @Override public void failure(String message) { runOnUiThread(() -> {
                 downloadsInProgress.remove(track.id);
+                if(uiClosed||!ownerOrigin.equals(api.origin())||!ownerCookie.equals(api.cookie()))return;
                 if (adapter != null) adapter.setDownloading(track.id, false);
                 if (notifyUser) toast(message);
             }); }
@@ -1211,23 +1284,27 @@ public final class MainActivity extends AppCompatActivity implements TrackAdapte
     }
 
     private void saveListenedLikedTrack(String mediaId) {
+        final String ownerOrigin=api.origin(),ownerCookie=api.cookie();
         Track listened = playbackTracks.get(mediaId);
         if (!settings.autoSaveLikes() || settings.autoSaveWifiOnly() && !isWifi() || listened == null || listened.remote || !listened.liked || offline.contains(listened.id) || !downloadsInProgress.add(listened.id)) return;
         if (adapter != null) adapter.setDownloading(listened.id, true);
         offline.saveFromPlaybackCache(listened, api.cookie(), playbackQuality(listened, streamQuality()), new OfflineStore.Callback() {
             @Override public void done() { runOnUiThread(() -> {
                 downloadsInProgress.remove(listened.id);
+                if(uiClosed||!ownerOrigin.equals(api.origin())||!ownerCookie.equals(api.cookie()))return;
                 if (adapter != null) adapter.setDownloading(listened.id, false);
             }); }
             @Override public void failure(String message) { runOnUiThread(() -> {
                 downloadsInProgress.remove(listened.id);
+                if(uiClosed||!ownerOrigin.equals(api.origin())||!ownerCookie.equals(api.cookie()))return;
                 if (adapter != null) adapter.setDownloading(listened.id, false);
             }); }
         });
     }
 
     private void showPlaylistChooser() {
-        api.get("/playlists", new UiCallback() {
+        ReadScope scope=newNavigationScope();
+        scope.get("/playlists", new UiCallback() {
             @Override void ok(JSONObject json) {
                 JSONArray items = json.optJSONArray("items");
                 int count = items == null ? 0 : items.length();
@@ -1244,9 +1321,9 @@ public final class MainActivity extends AppCompatActivity implements TrackAdapte
                     LinearLayout info = new LinearLayout(MainActivity.this); info.setOrientation(LinearLayout.VERTICAL); info.setPadding(dp(12),0,dp(6),0); TextView name = label(item.optString("title"), 16, Color.WHITE); name.setTypeface(null, android.graphics.Typeface.BOLD); TextView meta = label(item.optInt("track_count") + " треков · " + formatDuration(item.optDouble("duration_seconds")), 12, Color.rgb(167,171,182)); info.addView(name, new LinearLayout.LayoutParams(-1,0,1)); info.addView(meta, new LinearLayout.LayoutParams(-1,0,1)); card.addView(info, new LinearLayout.LayoutParams(0,dp(58),1));
                     Button more = smallButton("⋮"); more.setTextSize(22); card.addView(more, new LinearLayout.LayoutParams(dp(46),dp(50))); Runnable open = () -> { activePlaylistId=item.optString("id"); activePlaylistTitle=item.optString("title"); historyMode=false; playlistMode=true; downloadedOnly=false; likedOnly=false; playlistDialog.dismiss(); updateTabs(); loadTracks(); }; card.setOnClickListener(v -> open.run()); more.setOnClickListener(v -> { activePlaylistId=item.optString("id"); activePlaylistTitle=item.optString("title"); playlistDialog.dismiss(); manageActivePlaylist(); }); content.addView(card, margin(-1,dp(74),0,0,0,9));
                 }
-                screen.addView(scroll, new LinearLayout.LayoutParams(-1,0,1)); close.setOnClickListener(v -> playlistDialog.dismiss()); create.setOnClickListener(v -> { playlistDialog.dismiss(); promptNewPlaylist(); }); playlistDialog.setContentView(screen); playlistDialog.setOnDismissListener(d -> playlistDialog=null); playlistDialog.show(); if (playlistDialog.getWindow()!=null) { playlistDialog.getWindow().setLayout(-1,-1); playlistDialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent); } applySystemInsets(screen);
+                screen.addView(scroll, new LinearLayout.LayoutParams(-1,0,1)); close.setOnClickListener(v -> playlistDialog.dismiss()); create.setOnClickListener(v -> { playlistDialog.dismiss(); promptNewPlaylist(); }); playlistDialog.setContentView(screen); readDialogs.add(playlistDialog);playlistDialog.setOnDismissListener(d -> {readDialogs.remove((Dialog)d);scope.close();playlistDialog=null;}); playlistDialog.show(); if (playlistDialog.getWindow()!=null) { playlistDialog.getWindow().setLayout(-1,-1); playlistDialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent); } applySystemInsets(screen);
             }
-            @Override void fail(String message) { toast(message); }
+            @Override void fail(String message) { scope.close();toast(message); }
         });
     }
 
@@ -2233,7 +2310,14 @@ public final class MainActivity extends AppCompatActivity implements TrackAdapte
         if (controllerFuture != null) { MediaController.releaseFuture(controllerFuture); controllerFuture = null; }
     }
 
-    @Override protected void onDestroy() { DiagnosticLog.add(this,"activity destroy");disconnectController();smartCacheCatalogExecutor.shutdownNow(); super.onDestroy(); }
+    @Override protected void onDestroy() {
+        uiClosed=true;DiagnosticLog.add(this,"activity destroy");trackLoadGeneration++;
+        for(Dialog dialog:new ArrayList<>(readDialogs))dialog.dismiss();
+        if(playerDialog!=null)playerDialog.dismiss();if(queueDialog!=null)queueDialog.dismiss();if(settingsDialog!=null)settingsDialog.dismiss();
+        for(ReadScope scope:new ArrayList<>(readScopes))scope.close();
+        searchHandler.removeCallbacksAndMessages(null);progressHandler.removeCallbacksAndMessages(null);disconnectController();
+        if(api!=null)api.finish();if(images!=null)images.close();if(offline!=null)offline.finish();smartCacheCatalogExecutor.shutdownNow();super.onDestroy();
+    }
 
     @Override protected void onStart() {
         super.onStart();
@@ -2251,16 +2335,59 @@ public final class MainActivity extends AppCompatActivity implements TrackAdapte
         super.onStop();
     }
 
+    private void cancelLibraryRequest() {
+        trackLoadGeneration++;
+        if (libraryLists != null) libraryLists.invalidate();
+    }
+
+    private ReadScope newReadScope() {
+        final String origin = api.origin(), cookie = api.cookie();
+        ReadScope scope = new ReadScope((path, callback) -> api.sessionRequest("GET", path, null, origin, cookie, callback),
+                this::runOnUiThread, () -> !uiClosed && !isFinishing() && !isDestroyed() && origin.equals(api.origin()) && cookie.equals(api.cookie()), readScopes::remove);
+        readScopes.add(scope); return scope;
+    }
+
+    private ReadScope newNavigationScope() {
+        if (navigationReads != null) navigationReads.close();
+        navigationReads = newReadScope(); return navigationReads;
+    }
+
+    private void ownReadDialog(Dialog dialog, ReadScope scope) {
+        readDialogs.add(dialog);
+        dialog.setOnDismissListener(d -> { readDialogs.remove(dialog); scope.close(); });
+    }
+
+    private ApiRequest sessionGet(String path, ApiClient.Callback callback) {
+        return api.sessionRequest("GET", path, null, api.origin(), api.cookie(), callback);
+    }
+
     abstract class UiCallback implements ApiClient.Callback {
+        private final String requestOrigin = api.origin();
+        private final String requestCookie = api.cookie();
+        private final boolean sessionChangeResponse;
+        private String responseCookie;
+        UiCallback() { this(false); }
+        UiCallback(boolean sessionChangeResponse) { this.sessionChangeResponse = sessionChangeResponse; }
+        boolean acceptsResponse() {
+            return !uiClosed && !isFinishing() && !isDestroyed() && requestOrigin.equals(api.origin())
+                    && (responseCookie == null ? requestCookie : responseCookie).equals(api.cookie());
+        }
         abstract void ok(JSONObject json);
         abstract void fail(String message);
         void failStatus(int status, String message) {
             if (ApiClient.isAuthenticationFailure(status) && api.hasSession()) { api.clearSession(); showLogin(); }
             else fail(message);
         }
-        @Override public final void success(JSONObject json) { runOnUiThread(() -> ok(json)); }
-        @Override public final void failure(String message) { runOnUiThread(() -> fail(message)); }
-        @Override public final void failure(int status, String message) { runOnUiThread(() -> failStatus(status, message)); }
+        @Override public final void success(JSONObject json) {
+            success(json, api.origin(), api.cookie());
+        }
+        @Override public final void success(JSONObject json, String origin, String cookie) {
+            if (!requestOrigin.equals(origin)) return;
+            if (sessionChangeResponse) responseCookie = cookie;
+            runOnUiThread(() -> { if (acceptsResponse()) ok(json); });
+        }
+        @Override public final void failure(String message) { runOnUiThread(() -> { if (acceptsResponse()) fail(message); }); }
+        @Override public final void failure(int status, String message) { runOnUiThread(() -> { if (acceptsResponse()) failStatus(status, message); }); }
     }
 
     private LinearLayout column() { LinearLayout view = new LinearLayout(this); view.setOrientation(LinearLayout.VERTICAL); view.setBackgroundColor(Color.rgb(14, 16, 20)); return view; }

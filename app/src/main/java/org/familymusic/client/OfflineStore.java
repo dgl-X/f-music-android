@@ -41,6 +41,7 @@ final class OfflineStore {
         return saved != null && saved.length() > 2;
     }
     void listAsync(TracksCallback callback) { executor.execute(() -> callback.done(all())); }
+    void finish(){executor.shutdown();}
     long sizeBytes() { return directorySize(directory); }
     synchronized void clearAll() { for (Track track : all()) remove(track.id); }
     boolean contains(String trackId) { return file(trackId).isFile() && metadata().has(trackId); }
@@ -65,6 +66,7 @@ final class OfflineStore {
     }
 
     void download(Track track, String cookie, String quality, Callback callback) {
+        final String origin=ApiClient.ORIGIN;
         paused.remove(track.id); updateTransfer(track,track.id,"queued",0,"");
         executor.execute(() -> {
             File target = file(track.id);
@@ -72,7 +74,7 @@ final class OfflineStore {
             HttpURLConnection connection = null;
             try {
                 long offset=temporary.isFile()?temporary.length():0;
-                String source=ApiClient.ORIGIN+track.streamPath(quality);
+                String source=origin+track.streamPath(quality);
                 if(!track.remote){
                     MediaSelection selection=new MediaPlaybackResolver(context).resolve(Uri.parse(source),PlaybackCache.key(track.id,quality),cookie,true);
                     if(selection!=null)source=selection.url;
@@ -102,7 +104,7 @@ final class OfflineStore {
                 }
                 if(total>0&&written!=total)throw new Exception("Аудиофайл получен не полностью");
                 if (!temporary.renameTo(target)) throw new Exception("Не удалось сохранить файл");
-                downloadCover(track, cookie);
+                downloadCover(track, cookie, origin);
                 saveMetadata(track);
                 clearTransfer(track.id);
                 preferences.edit().remove("download_source:"+track.id).apply();
@@ -126,13 +128,14 @@ final class OfflineStore {
     private static final class DownloadPaused extends Exception {}
 
     void saveFromPlaybackCache(Track track, String cookie, String quality, Callback callback) {
+        final String origin=ApiClient.ORIGIN;
         executor.execute(() -> {
             File target = file(track.id);
             File temporary = new File(directory, track.id + ".part");
             try {
                 PlaybackCache.get(context).copyCompleteTrack(track.id, quality, temporary);
                 if (!temporary.renameTo(target)) throw new Exception("Не удалось сохранить файл");
-                downloadCover(track, cookie);
+                downloadCover(track, cookie, origin);
                 saveMetadata(track);
                 callback.done();
             } catch (Exception error) {
@@ -172,11 +175,12 @@ final class OfflineStore {
         preferences.edit().putString("tracks", saved.toString()).commit();
     }
 
-    private void downloadCover(Track track, String cookie) {
+    private void downloadCover(Track track, String cookie, String origin) {
         if (track.coverUrl.isEmpty()) return;
         HttpURLConnection connection = null;
         try {
-            connection = (HttpURLConnection) new URL(ApiClient.ORIGIN + track.coverUrl).openConnection();
+            connection = (HttpURLConnection) new URL(origin + track.coverUrl).openConnection();
+            connection.setInstanceFollowRedirects(false);
             connection.setConnectTimeout(10000); connection.setReadTimeout(20000);
             connection.setRequestProperty("Cookie", cookie);
             if (connection.getResponseCode() != 200) return;

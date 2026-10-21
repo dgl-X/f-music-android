@@ -16,6 +16,12 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.FutureTask;
+import java.util.function.Consumer;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.ArrayList;
+import java.util.concurrent.atomic.AtomicLong;
 
 final class ApiClient implements ConnectApi {
     static volatile String ORIGIN = BuildConfig.SERVER_ORIGIN;
@@ -24,15 +30,37 @@ final class ApiClient implements ConnectApi {
     private final Context context;
     private final String deviceName;
     private final String clientName;
-    private final ExecutorService executor = Executors.newFixedThreadPool(3);
+    private final ExecutorService executor;
+    interface ConnectionFactory { HttpURLConnection open(String url) throws Exception; }
+    private final ConnectionFactory connections;
+    private final Consumer<HttpURLConnection> disconnect;
+    private volatile boolean closed;
+    private boolean accepting = true;
+    private final Map<ApiRequest, Boolean> pending = new HashMap<>();
+    private static final AtomicLong requestIds = new AtomicLong();
+    private static final Object SESSION_LOCK = new Object();
+    private static long sessionRevision;
 
     interface Callback {
         void success(JSONObject json);
+        default void success(JSONObject json, String responseOrigin, String responseCookie) { success(json); }
         void failure(String message);
         default void failure(int status, String message) { failure(message); }
     }
 
     ApiClient(Context context) {
+        this(context, Executors.newFixedThreadPool(3), url -> (HttpURLConnection) new URL(url).openConnection(), connection -> {
+            if (!AsyncDisconnect.close(connection)) DiagnosticLog.add(context,"api disconnect queue full; waiting for network timeout");
+        });
+    }
+
+    ApiClient(Context context, ExecutorService executor, ConnectionFactory connections) {
+        this(context,executor,connections,HttpURLConnection::disconnect);
+    }
+    ApiClient(Context context, ExecutorService executor, ConnectionFactory connections, Consumer<HttpURLConnection> disconnect) {
+        this.executor = executor;
+        this.connections = connections;
+        this.disconnect = disconnect;
         this.context=context.getApplicationContext();
         preferences = context.getSharedPreferences("session", Context.MODE_PRIVATE);
         deviceName = android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL;
@@ -44,18 +72,23 @@ final class ApiClient implements ConnectApi {
     }
 
     static void initialize(Context context) {
-        SharedPreferences saved = context.getSharedPreferences("session", Context.MODE_PRIVATE);
-        try { applyOrigin(normalizeOrigin(saved.getString("server_origin", BuildConfig.SERVER_ORIGIN))); }
-        catch (Exception ignored) { applyOrigin(BuildConfig.SERVER_ORIGIN); }
+        synchronized (SESSION_LOCK) {
+            SharedPreferences saved = context.getSharedPreferences("session", Context.MODE_PRIVATE);
+            try { applyOrigin(normalizeOrigin(saved.getString("server_origin", BuildConfig.SERVER_ORIGIN))); }
+            catch (Exception ignored) { applyOrigin(BuildConfig.SERVER_ORIGIN); }
+        }
     }
 
     public String origin() { return ORIGIN; }
 
     void setOrigin(String value) throws Exception {
         String normalized = normalizeOrigin(value);
-        if (!normalized.equals(ORIGIN)) {
-            preferences.edit().putString("server_origin", normalized).remove("cookie").apply();
-            applyOrigin(normalized);
+        synchronized (SESSION_LOCK) {
+            if (!normalized.equals(ORIGIN)) {
+                sessionRevision++;
+                preferences.edit().putString("server_origin", normalized).remove("cookie").apply();
+                applyOrigin(normalized);
+            }
         }
     }
 
@@ -79,75 +112,141 @@ final class ApiClient implements ConnectApi {
     }
 
     boolean hasSession() { return !preferences.getString("cookie", "").isEmpty(); }
+    void close() {
+        ArrayList<ApiRequest> requests;
+        synchronized (SESSION_LOCK) { accepting = false; closed = true; requests = new ArrayList<>(pending.keySet()); }
+        for (ApiRequest request : requests) request.cancel(ApiRequest.Reason.CLIENT_CLOSED);
+        executor.shutdownNow();
+    }
+    /** Finish writes already submitted by this owner, but cancel its obsolete reads. */
+    void finish() {
+        ArrayList<ApiRequest> reads = new ArrayList<>();
+        synchronized (SESSION_LOCK) {
+            accepting = false;
+            for (Map.Entry<ApiRequest, Boolean> entry : pending.entrySet()) if (entry.getValue()) reads.add(entry.getKey());
+            if (pending.isEmpty()) closed = true;
+        }
+        for (ApiRequest request : reads) request.cancel(ApiRequest.Reason.OWNER_CLOSED);
+        executor.shutdown();
+    }
+    private void completed(ApiRequest request) {
+        synchronized (SESSION_LOCK) { pending.remove(request); if (!accepting && pending.isEmpty()) closed = true; }
+    }
+    int pendingRequests() { synchronized (SESSION_LOCK) { return pending.size(); } }
     public String cookie() { return preferences.getString("cookie", ""); }
-    void clearSession() { preferences.edit().remove("cookie").apply(); }
+    void clearSession() { synchronized (SESSION_LOCK) { sessionRevision++; preferences.edit().remove("cookie").apply(); } }
     static boolean isAuthenticationFailure(int status) { return status == 401; }
 
     public void get(String path, Callback callback) { request("GET", path, null, callback); }
     public void post(String path, JSONObject body, Callback callback) { request("POST", path, body, callback); }
     void patch(String path, JSONObject body, Callback callback) { request("PATCH", path, body, callback); }
     public void put(String path, JSONObject body, Callback callback) { request("PUT", path, body, callback); }
+    ApiRequest sessionRequest(String method, String path, JSONObject body, String origin, String session, Callback callback) {
+        return request(method,path,body,callback,origin,session);
+    }
     void delete(String path, Callback callback) { request("DELETE", path, null, callback); }
     void putBytes(String path, byte[] body, String mimeType, Callback callback) {
-        executor.execute(() -> {
-            HttpURLConnection connection = null;
-            try {
-                connection = (HttpURLConnection) new URL(BASE + path).openConnection();
-                connection.setRequestMethod("PUT"); connection.setConnectTimeout(15000); connection.setReadTimeout(30000);
-                connection.setRequestProperty("Accept", "application/json"); connection.setRequestProperty("Origin", ORIGIN);
-                addClientHeaders(connection);
-                String cookie = cookie(); if (!cookie.isEmpty()) connection.setRequestProperty("Cookie", cookie);
-                connection.setDoOutput(true); connection.setRequestProperty("Content-Type", mimeType);
-                connection.setFixedLengthStreamingMode(body.length);
-                try (OutputStream output = connection.getOutputStream()) { output.write(body); }
-                int status = connection.getResponseCode(); InputStream stream = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
-                String text = read(stream); JSONObject json = text.isEmpty() ? new JSONObject() : new JSONObject(text);
-                if (status >= 200 && status < 300) callback.success(json); else callback.failure(json.optString("error", "Ошибка сервера: " + status));
-            } catch (Exception error) { callback.failure(error.getMessage() == null ? "Ошибка соединения" : error.getMessage()); }
-            finally { if (connection != null) connection.disconnect(); }
-        });
+        request("PUT", path, body, mimeType, callback, null, null);
     }
 
     private void request(String method, String path, JSONObject body, Callback callback) {
-        executor.execute(() -> {
+        request(method,path,body,callback,null,null);
+    }
+
+    private ApiRequest request(String method, String path, JSONObject body, Callback callback, String expectedOrigin, String expectedCookie) {
+        byte[] bytes = body == null ? null : body.toString().getBytes(StandardCharsets.UTF_8);
+        return request(method, path, bytes, "application/json; charset=utf-8", callback, expectedOrigin, expectedCookie);
+    }
+
+    private ApiRequest request(String method, String path, byte[] body, String mimeType, Callback target, String expectedOrigin, String expectedCookie) {
+        long requestId = requestIds.incrementAndGet(), queuedAt = SystemClock.elapsedRealtime();
+        ApiRequest request = new ApiRequest(this::completed, reason -> DiagnosticLog.add(context,
+                "api cancelled id=" + requestId + " category=" + diagnosticCategory(path)
+                + " reason=" + reason.name() + " elapsed_ms=" + (SystemClock.elapsedRealtime() - queuedAt)),disconnect);
+        Callback callback = new Callback() {
+            public void success(JSONObject json) { if (request.complete()) target.success(json); }
+            public void success(JSONObject json, String origin, String cookie) { if (request.complete()) target.success(json, origin, cookie); }
+            public void failure(String message) { failure(0, message); }
+            public void failure(int status, String message) { if (request.complete()) target.failure(status, message); }
+        };
+        final String requestOrigin, requestCookie;
+        final long revision;
+        synchronized (SESSION_LOCK) {
+            if (!accepting || closed) { callback.failure(0, "Клиент закрыт"); return request; }
+            pending.put(request, method.equals("GET") || method.equals("HEAD"));
+            if ("POST".equals(method) && "/login".equals(path)) sessionRevision++;
+            revision = sessionRevision;
+            requestOrigin = expectedOrigin == null ? ORIGIN : expectedOrigin;
+            requestCookie = expectedCookie == null ? cookie() : expectedCookie;
+        }
+        FutureTask<Void> work = new FutureTask<>(() -> {
             HttpURLConnection connection = null;
             long started=SystemClock.elapsedRealtime();
             try {
-                connection = (HttpURLConnection) new URL(BASE + path).openConnection();
+                if (request.isCancelled()) return;
+                if (!current(revision, requestOrigin, requestCookie)) {
+                    callback.failure(0,"Сессия изменена"); return;
+                }
+                connection = connections.open(requestOrigin + "/api/v1" + path);
+                request.attach(connection);
+                if (request.isCancelled()) return;
+                if (closed || request.isCancelled()) return;
+                connection.setInstanceFollowRedirects(false);
                 connection.setRequestMethod(method);
                 connection.setConnectTimeout(15000);
                 connection.setReadTimeout(30000);
                 connection.setRequestProperty("Accept", "application/json");
                 addClientHeaders(connection);
-                String cookie = cookie();
+                String cookie = requestCookie;
                 if (!cookie.isEmpty()) connection.setRequestProperty("Cookie", cookie);
-                if (!method.equals("GET") && !method.equals("HEAD") && !cookie.isEmpty()) connection.setRequestProperty("Origin", ORIGIN);
+                if (!method.equals("GET") && !method.equals("HEAD") && !cookie.isEmpty()) connection.setRequestProperty("Origin", requestOrigin);
                 if (body != null) {
-                    byte[] bytes = body.toString().getBytes(StandardCharsets.UTF_8);
                     connection.setDoOutput(true);
-                    connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-                    connection.setFixedLengthStreamingMode(bytes.length);
-                    try (OutputStream output = connection.getOutputStream()) { output.write(bytes); }
+                    connection.setRequestProperty("Content-Type", mimeType);
+                    connection.setFixedLengthStreamingMode(body.length);
+                    try (OutputStream output = connection.getOutputStream()) { output.write(body); }
                 }
                 int status = connection.getResponseCode();
-                if(status>=400||SystemClock.elapsedRealtime()-started>=2000)DiagnosticLog.add(context,"api method="+method+" category="+diagnosticCategory(path)+" status="+status+" elapsed_ms="+(SystemClock.elapsedRealtime()-started));
+                if(status>=400||SystemClock.elapsedRealtime()-started>=2000)DiagnosticLog.add(context,"api id="+requestId+" method="+method+" category="+diagnosticCategory(path)+" status="+status+" elapsed_ms="+(SystemClock.elapsedRealtime()-started));
                 String setCookie = connection.getHeaderField("Set-Cookie");
-                if (setCookie != null && setCookie.startsWith("music_session=")) {
-                    String value = setCookie.split(";", 2)[0];
-                    if (value.endsWith("=")) clearSession(); else preferences.edit().putString("cookie", value).apply();
-                }
                 InputStream stream = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
                 String text = read(stream);
                 JSONObject json = text.isEmpty() ? new JSONObject() : new JSONObject(text);
-                if (status >= 200 && status < 300) callback.success(json);
+                final String validatedCookie;
+                synchronized (SESSION_LOCK) {
+                    synchronized (request) {
+                        if (request.isCancelled()) return;
+                        if (!current(revision, requestOrigin, requestCookie)) { callback.failure(0,"Сессия изменена"); return; }
+                        if (expectedOrigin == null && setCookie != null && setCookie.startsWith("music_session=")
+                                && status >= 200 && status < 300) {
+                            String value = setCookie.split(";", 2)[0];
+                            if (!value.equals(requestCookie)) sessionRevision++;
+                            if (value.endsWith("=")) preferences.edit().remove("cookie").apply();
+                            else preferences.edit().putString("cookie", value).apply();
+                        }
+                        validatedCookie = cookie();
+                    }
+                }
+                if (status >= 200 && status < 300) callback.success(json, requestOrigin, validatedCookie);
                 else callback.failure(status, json.optString("error", "Ошибка сервера: " + status));
             } catch (Exception error) {
-                DiagnosticLog.add(context,"api failed category="+diagnosticCategory(path)+" type="+error.getClass().getSimpleName()+" elapsed_ms="+(SystemClock.elapsedRealtime()-started));
+                if (!request.isCancelled()) DiagnosticLog.add(context,"api failed id="+requestId+" category="+diagnosticCategory(path)+" type="+error.getClass().getSimpleName()+" elapsed_ms="+(SystemClock.elapsedRealtime()-started));
                 callback.failure(error.getMessage() == null ? "Ошибка соединения" : error.getMessage());
             } finally {
+                request.release();
                 if (connection != null) connection.disconnect();
             }
-        });
+        }, null);
+        request.attach(work);
+        try { executor.execute(work); }
+        catch (java.util.concurrent.RejectedExecutionException error) { request.release(); callback.failure(0,"Клиент закрыт"); }
+        return request;
+    }
+
+    private boolean current(long revision, String origin, String cookie) {
+        synchronized (SESSION_LOCK) {
+            return !closed && revision == sessionRevision && origin.equals(ORIGIN) && cookie.equals(cookie());
+        }
     }
 
     private static String diagnosticCategory(String path){
