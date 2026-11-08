@@ -75,6 +75,12 @@ public final class PlaybackService extends MediaSessionService {
     private volatile CacheWriter activePrefetch;
     private volatile long prefetchGeneration;
     private String cookie;
+    private String ownerOrigin;
+
+    static boolean ownsSession(String origin, String sessionCookie) {
+        PlaybackService service = activeInstance;
+        return service != null && origin.equals(service.ownerOrigin) && sessionCookie.equals(service.cookie);
+    }
     private final Handler sleepHandler = new Handler(Looper.getMainLooper());
     private final Handler prefetchHandler = new Handler(Looper.getMainLooper());
     private final Handler smartCacheHandler = new Handler(Looper.getMainLooper());
@@ -93,6 +99,7 @@ public final class PlaybackService extends MediaSessionService {
         super.onCreate();
         activeInstance = this;
         ApiClient.initialize(this);
+        ownerOrigin = ApiClient.ORIGIN;
         DiagnosticLog.add(this, "playback service created");
         cookie = getSharedPreferences("session", MODE_PRIVATE).getString("cookie", "");
         DefaultExtractorsFactory extractors = new DefaultExtractorsFactory()
@@ -265,10 +272,12 @@ public final class PlaybackService extends MediaSessionService {
         if (remaining > 0) sleepHandler.postDelayed(sleepPause, remaining); else new AppSettings(this).putLong("sleep_deadline", 0);
     }
 
-    private static boolean isUnavailableRemote(androidx.media3.common.PlaybackException error, String mediaId) {
+    static boolean isUnavailableRemote(androidx.media3.common.PlaybackException error, String mediaId) {
         if (mediaId == null || !mediaId.startsWith("remote:")) return false;
+        if (error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT) return true;
         Throwable cause = error;
         for (int depth = 0; cause != null && depth < 12; depth++, cause = cause.getCause()) {
+            if (cause instanceof java.net.SocketTimeoutException) return true;
             if (cause instanceof HttpDataSource.InvalidResponseCodeException) {
                 int code = ((HttpDataSource.InvalidResponseCodeException) cause).responseCode;
                 return code == 502 || code == 503;
@@ -499,6 +508,7 @@ public final class PlaybackService extends MediaSessionService {
     }
 
     @Nullable @Override public MediaSession onGetSession(MediaSession.ControllerInfo controllerInfo) {
+        if (!ApiClient.ORIGIN.equals(ownerOrigin) || !cookie.equals(getSharedPreferences("session", MODE_PRIVATE).getString("cookie", ""))) return null;
         return mediaSession;
     }
 

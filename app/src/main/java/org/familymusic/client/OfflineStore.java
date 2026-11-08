@@ -26,14 +26,22 @@ final class OfflineStore {
     private final File directory;
     private final Context context;
     private final SharedPreferences preferences;
-    private final ExecutorService executor = Executors.newFixedThreadPool(2);
+    final String origin;
+    private final ExecutorService executor;
     private final Set<String> paused = ConcurrentHashMap.newKeySet();
 
     OfflineStore(Context context) {
+        this(context, Executors.newFixedThreadPool(2));
+    }
+
+    OfflineStore(Context context, ExecutorService executor) {
+        this.executor = executor;
         this.context = context.getApplicationContext();
-        directory = new File(context.getFilesDir(), "offline");
+        ServerStorageScope scope = new ServerStorageScope(context, ApiClient.ORIGIN);
+        origin = scope.origin;
+        directory = new File(context.getFilesDir(), "offline" + scope.suffix);
         if (!directory.exists()) directory.mkdirs();
-        preferences = context.getSharedPreferences("offline_music", Context.MODE_PRIVATE);
+        preferences = context.getSharedPreferences("offline_music" + scope.suffix, Context.MODE_PRIVATE);
     }
 
     boolean hasTracks() {
@@ -66,17 +74,17 @@ final class OfflineStore {
     }
 
     void download(Track track, String cookie, String quality, Callback callback) {
-        final String origin=ApiClient.ORIGIN;
         paused.remove(track.id); updateTransfer(track,track.id,"queued",0,"");
         executor.execute(() -> {
             File target = file(track.id);
             File temporary = new File(directory, track.id + ".part");
             HttpURLConnection connection = null;
             try {
+                if (!origin.equals(ApiClient.ORIGIN)) throw new DownloadPaused();
                 long offset=temporary.isFile()?temporary.length():0;
                 String source=origin+track.streamPath(quality);
                 if(!track.remote){
-                    MediaSelection selection=new MediaPlaybackResolver(context).resolve(Uri.parse(source),PlaybackCache.key(track.id,quality),cookie,true);
+                    MediaSelection selection=new MediaPlaybackResolver(context,origin).resolve(Uri.parse(source),PlaybackCache.key(origin,track.id,quality),cookie,true);
                     if(selection!=null)source=selection.url;
                 }
                 String previous=preferences.getString("download_source:"+track.id,"");
@@ -99,7 +107,7 @@ final class OfflineStore {
                 try (InputStream input = connection.getInputStream(); FileOutputStream output = new FileOutputStream(temporary,offset>0)) {
                     byte[] buffer = new byte[128 * 1024];
                     int read;
-                    while ((read = input.read(buffer)) != -1) {if(paused.contains(track.id))throw new DownloadPaused();output.write(buffer,0,read);written+=read;int percent=total>0?(int)Math.min(99,written*100/total):0;if(percent!=lastPercent){lastPercent=percent;updateTransfer(track,track.id,"downloading",percent,"");callback.progress(percent);}}
+                    while ((read = input.read(buffer)) != -1) {if(paused.contains(track.id)||!origin.equals(ApiClient.ORIGIN))throw new DownloadPaused();output.write(buffer,0,read);written+=read;int percent=total>0?(int)Math.min(99,written*100/total):0;if(percent!=lastPercent){lastPercent=percent;updateTransfer(track,track.id,"downloading",percent,"");callback.progress(percent);}}
                     output.getFD().sync();
                 }
                 if(total>0&&written!=total)throw new Exception("Аудиофайл получен не полностью");
@@ -128,12 +136,12 @@ final class OfflineStore {
     private static final class DownloadPaused extends Exception {}
 
     void saveFromPlaybackCache(Track track, String cookie, String quality, Callback callback) {
-        final String origin=ApiClient.ORIGIN;
         executor.execute(() -> {
             File target = file(track.id);
             File temporary = new File(directory, track.id + ".part");
             try {
-                PlaybackCache.get(context).copyCompleteTrack(track.id, quality, temporary);
+                if (!origin.equals(ApiClient.ORIGIN)) throw new DownloadPaused();
+                PlaybackCache.get(context).copyCompleteTrack(origin, track.id, quality, temporary);
                 if (!temporary.renameTo(target)) throw new Exception("Не удалось сохранить файл");
                 downloadCover(track, cookie, origin);
                 saveMetadata(track);

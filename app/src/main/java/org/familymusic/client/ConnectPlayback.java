@@ -79,6 +79,7 @@ final class ConnectPlayback implements ConnectManager.Listener,ConnectSessionPla
     }
 
     boolean preparing(){return preparing;}
+    void finishPreparationPaused(){preparing=false;player.pause();sessionStateChanged.run();publish();}
     void close(){closed=true;handler.removeCallbacksAndMessages(null);manager.stop();api.close();}
     private void publish(){
         if(closed||preparing||!manager.enabled()||player.getCurrentMediaItem()==null)return;
@@ -154,7 +155,7 @@ final class ConnectPlayback implements ConnectManager.Listener,ConnectSessionPla
             MediaItem item=player.getCurrentMediaItem();
             if(item==null){done.finish(false,"Трека нет");return;}
             long expected=action.equals("seek")||payload.has("position_seconds")?Math.round(Math.max(0,payload.optDouble("position_seconds"))*1000):player.getCurrentPosition();
-            awaitReady(item.mediaId,expected,()->{if(action.equals("activate"))preparing=false;done.finish(true,"");},done);
+            awaitReady(item.mediaId,expected,()->{if(action.equals("activate")){preparing=false;sessionStateChanged.run();}done.finish(true,"");},done);
         }catch(Exception error){preparing=false;done.finish(false,error.getMessage());}
     }
 
@@ -188,7 +189,7 @@ final class ConnectPlayback implements ConnectManager.Listener,ConnectSessionPla
                 if(selectedIndex<0){done.finish(false,"Трек недоступен");return;}
                 knownTracks.clear();for(Track track:tracks)knownTracks.put(track.id,track);
                 preparing=true;int generation=++preparationGeneration;
-                handler.postDelayed(()->{if(!closed&&preparing&&generation==preparationGeneration){preparing=false;player.pause();DiagnosticLog.add(context,"Connect transfer timed out, kept paused");}},35000);
+                handler.postDelayed(()->{if(!closed&&preparing&&generation==preparationGeneration){finishPreparationPaused();DiagnosticLog.add(context,"Connect transfer timed out, kept paused");}},35000);
                 queueSource=payload.optString("queue_source","Family Music Connect");player.pause();player.setShuffleModeEnabled(false);player.setMediaItems(items,selectedIndex,Math.round(Math.max(0,payload.optDouble("position_seconds"))*1000));
                 restoreOrder(payload,items);player.setShuffleModeEnabled(payload.optBoolean("shuffle"));
                 player.setRepeatMode(payload.optString("repeat_mode").equals("one")?Player.REPEAT_MODE_ONE:payload.optString("repeat_mode").equals("all")?Player.REPEAT_MODE_ALL:Player.REPEAT_MODE_OFF);

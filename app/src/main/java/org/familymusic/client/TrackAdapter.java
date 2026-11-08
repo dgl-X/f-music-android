@@ -52,6 +52,16 @@ final class TrackAdapter extends RecyclerView.Adapter<TrackAdapter.Holder> {
         if (inserted > 0) notifyItemRangeInserted(start, inserted);
     }
     List<Track> tracks() { return tracks; }
+    void updateTrack(Track target, java.util.function.Consumer<Track> update) {
+        for (int index = 0; index < tracks.size(); index++) {
+            Track visible = tracks.get(index);
+            if (visible.remote != target.remote || !visible.id.equals(target.id)) continue;
+            if (target.remote && !visible.remoteRef.equals(target.remoteRef)) continue;
+            update.accept(visible);
+            notifyItemChanged(index);
+            return;
+        }
+    }
     void setDownloading(String id, boolean value) { if (value) downloading.add(id); else downloading.remove(id); notifyDataSetChanged(); }
     void setSelectionMode(boolean value) { selectionMode = value; if (!value) selected.clear(); notifyDataSetChanged(); listener.selectionChanged(selected.size()); }
     boolean selectionMode() { return selectionMode; }
@@ -89,8 +99,10 @@ final class TrackAdapter extends RecyclerView.Adapter<TrackAdapter.Holder> {
         download.setGravity(Gravity.CENTER);
         download.setContentDescription("Скачать трек");
         actions.addView(download, new LinearLayout.LayoutParams(dp(parent, 36), dp(parent, 54)));
-        TextView like = text(parent, "♡", 25, Color.rgb(255, 77, 115));
-        like.setGravity(Gravity.CENTER);
+        ImageView like = new ImageView(parent.getContext());
+        LikeIcon.bind(like, false, LikeIcon.ACCENT);
+        like.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        like.setPadding(dp(parent, 8), dp(parent, 13), dp(parent, 8), dp(parent, 13));
         like.setContentDescription("Добавить в Мне нравится");
         LinearLayout.LayoutParams likeLayout = new LinearLayout.LayoutParams(dp(parent, 44), dp(parent, 54));
         actions.addView(like, likeLayout);
@@ -107,8 +119,7 @@ final class TrackAdapter extends RecyclerView.Adapter<TrackAdapter.Holder> {
         if (track.remote && !track.sourceLabel.isEmpty()) details += " · " + track.sourceLabel;
         if (!track.streamAvailable) details += " · недоступна";
         holder.artist.setText(details);
-        holder.like.setText(track.liked ? "♥" : "♡");
-        holder.like.setContentDescription(track.liked ? "Убрать из Мне нравится" : "Добавить в Мне нравится");
+        LikeIcon.bind(holder.like, track.liked, LikeIcon.ACCENT);
         holder.download.setText(downloading.contains(track.id) ? "…" : offline.contains(track.id) ? "✓" : "↓");
         String localCover = offline.cover(track.id);
         images.load(localCover.isEmpty() ? track.coverUrl : localCover, holder.cover);
@@ -129,9 +140,10 @@ final class TrackAdapter extends RecyclerView.Adapter<TrackAdapter.Holder> {
 
     static final class Holder extends RecyclerView.ViewHolder {
         final ImageView cover;
-        final TextView title, artist, download, like, more;
+        final TextView title, artist, download, more;
+        final ImageView like;
         final View actions;
-        Holder(View item, ImageView cover, TextView title, TextView artist, TextView download, TextView like, TextView more) {
+        Holder(View item, ImageView cover, TextView title, TextView artist, TextView download, ImageView like, TextView more) {
             super(item); this.cover = cover; this.title = title; this.artist = artist; this.download = download; this.like = like; this.more = more; this.actions = (View) like.getParent();
         }
     }

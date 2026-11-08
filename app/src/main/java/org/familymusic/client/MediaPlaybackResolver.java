@@ -15,28 +15,34 @@ final class MediaPlaybackResolver {
     static final String CODECS="mp3,aac,flac,opus,vorbis,pcm_u8,pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le";
     private final Context context;
     private final SharedPreferences saved;
+    private final String fixedOrigin;
     private static final java.util.Map<String,Boolean> rejectedNative=java.util.Collections.synchronizedMap(new java.util.LinkedHashMap<String,Boolean>(){
         @Override protected boolean removeEldestEntry(java.util.Map.Entry<String,Boolean> entry){return size()>256;}
     });
     MediaPlaybackResolver(Context context) {
+        this(context, null);
+    }
+    MediaPlaybackResolver(Context context, String origin) {
+        fixedOrigin = origin;
         this.context=context; saved=context.getSharedPreferences("media_selections_v1",Context.MODE_PRIVATE);
     }
     MediaSelection saved(String key) {
         try {
             JSONObject json=new JSONObject(saved.getString(key,"{}"));
             String origin=json.getString("origin"),track=json.getString("track");
-            if(!origin.equals(ApiClient.ORIGIN))return null;
+            if(!origin.equals(fixedOrigin == null ? ApiClient.ORIGIN : fixedOrigin))return null;
             return MediaSelection.parse(json,origin,track,key);
         }catch(Exception ignored){return null;}
     }
     boolean nativeRejected(String key){return rejectedNative.containsKey(key);}
     boolean rejectNative(String key){return rejectedNative.put(key,true)==null;}
     MediaSelection resolve(Uri uri,String key,String cookie,boolean wait) throws IOException {
+        final String requestOrigin = fixedOrigin == null ? ApiClient.ORIGIN : fixedOrigin;
         String path=uri.getPath();
-        if(key==null||!uri.toString().startsWith(ApiClient.ORIGIN+"/")||path==null
+        if(key==null||!uri.toString().startsWith(requestOrigin+"/")||path==null
                 ||!path.matches("/api/v1/tracks/[0-9a-f-]+/stream"))return null;
         String track=path.split("/")[4],quality=uri.getQueryParameter("quality");
-        String endpoint=ApiClient.ORIGIN+"/api/v1/tracks/"+track+"/playback?quality="+Uri.encode(quality==null?"original":quality)+"&codecs="+(nativeRejected(key)?"aac":CODECS);
+        String endpoint=requestOrigin+"/api/v1/tracks/"+track+"/playback?quality="+Uri.encode(quality==null?"original":quality)+"&codecs="+(nativeRejected(key)?"aac":CODECS);
         long deadline=SystemClock.elapsedRealtime()+30_000;
         do {
             if(Thread.currentThread().isInterrupted())throw new java.io.InterruptedIOException();
@@ -66,8 +72,8 @@ final class MediaPlaybackResolver {
             finally{if(connection!=null)connection.disconnect();}
             String status=json.optString("status");
             if("ready".equals(status)){
-                MediaSelection selection=MediaSelection.parse(json,ApiClient.ORIGIN,track,key);
-                try{json.put("origin",ApiClient.ORIGIN).put("track",track);saved.edit().putString(key,json.toString()).apply();}catch(Exception ignored){}
+                MediaSelection selection=MediaSelection.parse(json,requestOrigin,track,key);
+                try{json.put("origin",requestOrigin).put("track",track);saved.edit().putString(key,json.toString()).apply();}catch(Exception ignored){}
                 DiagnosticLog.add(context,"media selection ready variant="+selection.variant+" size="+selection.size);
                 return selection;
             }

@@ -46,6 +46,35 @@ public class ConnectSessionPlayerTest {
         remote=new Remote();view=new ConnectSessionPlayer(local,remote);
     }
     @After public void cleanup(){local.release();}
+    @Test public void remoteShuffleRoutesCommandWithoutChangingLocalOrder() {
+        assertTrue(remote.active);
+        view.setShuffleModeEnabled(true);
+        assertFalse(local.getShuffleModeEnabled());
+        assertTrue(remote.commands.stream().anyMatch(command->command.startsWith("set_shuffle:")));
+    }
+
+    @Test public void localShuffleReplacesRestoredSequentialOrderWithoutSeeking() {
+        remote.active=false;
+        List<MediaItem> items=new ArrayList<>();
+        for(int i=0;i<30;i++)items.add(new MediaItem.Builder().setMediaId("offline-"+i)
+                .setUri(Uri.parse("file:///offline/track-"+i+".mp3")).build());
+        local.setMediaItems(items,0,12345);
+        int[] sequential=new int[items.size()];for(int i=0;i<sequential.length;i++)sequential[i]=i;
+        local.setShuffleOrder(new androidx.media3.exoplayer.source.ShuffleOrder.DefaultShuffleOrder(sequential,0));
+        view.setShuffleModeEnabled(true);
+        List<Integer> order=new ArrayList<>();int index=local.getCurrentTimeline().getFirstWindowIndex(true);
+        while(index!=androidx.media3.common.C.INDEX_UNSET){order.add(index);index=local.getCurrentTimeline().getNextWindowIndex(index,Player.REPEAT_MODE_OFF,true);}
+        assertEquals(30,new java.util.HashSet<>(order).size());
+        assertEquals(Integer.valueOf(0),order.get(0));
+        assertNotEquals(java.util.stream.IntStream.range(0,30).boxed().collect(java.util.stream.Collectors.toList()),order);
+        assertEquals(0,local.getCurrentMediaItemIndex());assertEquals(12345,local.getCurrentPosition());
+        assertFalse(local.getPlayWhenReady());
+        view.setShuffleModeEnabled(true);
+        assertEquals(order.get(0).intValue(),local.getCurrentTimeline().getFirstWindowIndex(true));
+        view.setShuffleModeEnabled(false);
+        assertEquals(1,local.getNextMediaItemIndex());
+    }
+
     @Test public void notificationMetadataAndTimelineDescribeTheSameRemoteTrack(){
         assertEquals("Remote A",view.getMediaMetadata().title.toString());
         assertEquals("remote-a",view.getCurrentMediaItem().mediaId);

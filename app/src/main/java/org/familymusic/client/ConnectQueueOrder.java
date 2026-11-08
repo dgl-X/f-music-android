@@ -10,6 +10,14 @@ import java.util.Set;
 final class ConnectQueueOrder {
     private ConnectQueueOrder() {}
 
+    static List<String> shuffled(List<String> ids, String selected, java.util.Random random) {
+        List<String> order = new ArrayList<>(new java.util.LinkedHashSet<>(ids));
+        order.remove(selected);
+        java.util.Collections.shuffle(order, random);
+        if (ids.contains(selected)) order.add(0, selected);
+        return order;
+    }
+
     static int[] permutation(List<String> ids,List<String> requested){
         Map<String,Integer> positions=new HashMap<>();for(int i=0;i<ids.size();i++)positions.put(ids.get(i),i);
         List<Integer> ordered=new ArrayList<>();Set<Integer> seen=new HashSet<>();

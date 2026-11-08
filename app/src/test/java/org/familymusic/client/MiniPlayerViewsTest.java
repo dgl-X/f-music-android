@@ -1,0 +1,47 @@
+package org.familymusic.client;
+
+import android.app.Application;
+import android.view.View;
+import android.widget.ImageButton;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.annotation.Config;
+import static org.junit.Assert.*;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 28, application = Application.class)
+public class MiniPlayerViewsTest {
+    private MiniPlayerViews views() {
+        Application context = RuntimeEnvironment.getApplication();
+        return new MiniPlayerViews(context, (drawable, description, background) -> {
+            ImageButton button = new ImageButton(context);
+            button.setContentDescription(description);
+            return button;
+        });
+    }
+
+    @Test public void controlsDelegateSeparatelyFromOpeningFullPlayer() {
+        int[] calls = new int[4];
+        MiniPlayerViews.Page page = views().create(() -> calls[0]++, () -> calls[1]++, () -> calls[2]++, () -> calls[3]++);
+        page.bar.getChildAt(2).performClick();
+        page.playPause.performClick();
+        page.bar.getChildAt(4).performClick();
+        assertArrayEquals(new int[]{1, 1, 1, 0}, calls);
+        page.bar.performClick();
+        assertArrayEquals(new int[]{1, 1, 1, 1}, calls);
+    }
+
+    @Test public void returnedFieldsBelongToBarAndCanBeUpdatedByCaller() {
+        MiniPlayerViews.Page page = views().create(() -> {}, () -> {}, () -> {}, () -> {});
+        assertEquals("Выберите трек", page.title.getText().toString());
+        assertEquals("", page.artist.getText().toString());
+        assertSame(page.cover, page.bar.getChildAt(0));
+        assertSame(page.playPause, page.bar.getChildAt(3));
+        assertEquals("Воспроизвести", page.playPause.getContentDescription());
+        page.title.setText("Трек");
+        assertEquals("Трек", page.title.getText().toString());
+        assertEquals(View.VISIBLE, page.cover.getVisibility());
+    }
+}

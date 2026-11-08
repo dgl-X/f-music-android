@@ -12,6 +12,15 @@ public class ConnectQueueOrderTest {
     @Test public void shufflePermutationSurvivesHandoffAndMissingTracks(){
         assertArrayEquals(new int[]{2,0,1},ConnectQueueOrder.permutation(Arrays.asList("a","c","d"),Arrays.asList("d","a","missing","c","d")));
     }
+    @Test public void freshShuffleIncludesEveryTrackOnceAndStartsAtSelected() {
+        List<String> ids = Arrays.asList("a", "b", "c", "d", "e", "b");
+        List<String> order = ConnectQueueOrder.shuffled(ids, "c", new java.util.Random(42));
+        assertEquals("c", order.get(0));
+        assertEquals(5, order.size());
+        assertEquals(new java.util.HashSet<>(ids), new java.util.HashSet<>(order));
+        assertEquals(ids, Arrays.asList("a", "b", "c", "d", "e", "b"));
+    }
+
     private static Track track(String id) throws Exception {
         return new Track(new JSONObject().put("id", id).put("title", id));
     }

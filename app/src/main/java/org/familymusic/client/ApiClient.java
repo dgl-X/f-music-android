@@ -76,6 +76,7 @@ final class ApiClient implements ConnectApi {
             SharedPreferences saved = context.getSharedPreferences("session", Context.MODE_PRIVATE);
             try { applyOrigin(normalizeOrigin(saved.getString("server_origin", BuildConfig.SERVER_ORIGIN))); }
             catch (Exception ignored) { applyOrigin(BuildConfig.SERVER_ORIGIN); }
+            ServerStorageScope.initialize(context, ORIGIN);
         }
     }
 

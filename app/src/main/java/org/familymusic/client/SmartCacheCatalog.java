@@ -21,12 +21,15 @@ final class SmartCacheCatalog {
         return thread;
     });
     private final SharedPreferences preferences;
+    private final String origin;
     private final CountDownLatch loaded = new CountDownLatch(1);
     private JSONObject items = new JSONObject();
     private volatile boolean metadataLoaded;
 
     SmartCacheCatalog(Context context) {
-        preferences = context.getSharedPreferences("smart_cache_catalog", Context.MODE_PRIVATE);
+        ServerStorageScope scope = new ServerStorageScope(context, ApiClient.ORIGIN);
+        origin = scope.origin;
+        preferences = context.getSharedPreferences("smart_cache_catalog" + scope.suffix, Context.MODE_PRIVATE);
         WRITER.execute(() -> {
             items = readMetadata();
             metadataLoaded = true;
@@ -92,11 +95,11 @@ final class SmartCacheCatalog {
             if (data == null) { items.remove(entryId); changed = true; continue; }
             Track track = new Track(data);
             String quality = entry.optString("quality", "original");
-            if (cache.isFullyAvailable(track.id, quality) && !unique.containsKey(track.id)) {
+            if (cache.isFullyAvailable(origin, track.id, quality) && !unique.containsKey(track.id)) {
                 track.cachedQuality = quality;
                 unique.put(track.id, track);
             }
-            else if (!cachedKeys.contains(cache.resolvedKey(PlaybackCache.key(track.id, quality))) && entry.optLong("seen_at", 0) < staleBefore) {
+            else if (!cachedKeys.contains(cache.resolvedKey(PlaybackCache.key(origin, track.id, quality))) && entry.optLong("seen_at", 0) < staleBefore) {
                 items.remove(entryId);
                 changed = true;
             }

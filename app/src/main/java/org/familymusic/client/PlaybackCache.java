@@ -67,7 +67,8 @@ final class PlaybackCache {
         }
     }
 
-    static String key(String trackId, String quality) { return CACHE_PREFIX + Integer.toHexString(ApiClient.ORIGIN.hashCode()) + ":" + trackId + ":" + quality; }
+    static String key(String trackId, String quality) { return key(ApiClient.ORIGIN, trackId, quality); }
+    static String key(String origin, String trackId, String quality) { return CACHE_PREFIX + ServerStorageScope.cacheNamespace(origin) + ":" + trackId + ":" + quality; }
 
     DataSource.Factory streamingFactory(String cookie) {
         CacheDataSource.Factory factory=cacheFactory(cookie);
@@ -173,7 +174,11 @@ final class PlaybackCache {
     }
 
     boolean isFullyAvailable(String trackId, String quality) {
-        String key = resolvedKey(key(trackId, quality));
+        return isFullyAvailable(ApiClient.ORIGIN, trackId, quality);
+    }
+
+    boolean isFullyAvailable(String origin, String trackId, String quality) {
+        String key = resolvedKey(key(origin, trackId, quality));
         long length = ContentMetadata.getContentLength(cache.getContentMetadata(key));
         return length > 0 && cache.getCachedBytes(key, 0, length) >= length;
     }
@@ -205,10 +210,14 @@ final class PlaybackCache {
     }
 
     void copyCompleteTrack(String trackId, String quality, File temporary) throws IOException {
+        copyCompleteTrack(ApiClient.ORIGIN, trackId, quality, temporary);
+    }
+
+    void copyCompleteTrack(String origin, String trackId, String quality, File temporary) throws IOException {
         DataSource source = new CacheDataSource.Factory().setCache(cache).createDataSource();
-        String key=resolvedKey(key(trackId,quality));
+        String key=resolvedKey(key(origin,trackId,quality));
         DataSpec request = new DataSpec.Builder()
-                .setUri(Uri.parse(ApiClient.BASE + "/tracks/" + trackId + "/stream?quality=" + Uri.encode(quality)))
+                .setUri(Uri.parse(origin + "/api/v1/tracks/" + trackId + "/stream?quality=" + Uri.encode(quality)))
                 .setKey(key).build();
         long length = source.open(request);
         if (length == C.LENGTH_UNSET || cache.getCachedBytes(key, 0, length) < length) {

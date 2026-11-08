@@ -62,7 +62,11 @@ public final class ServerSettingsActivity extends AppCompatActivity {
         LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.CENTER_VERTICAL);
         Button back=button("‹");back.setTextSize(28);back.setOnClickListener(v->finish());
         TextView title=text(section.web?"Настройки · WEB":section.title,21,Color.WHITE);title.setTypeface(null,Typeface.BOLD);
-        header.addView(back,new LinearLayout.LayoutParams(dp(52),dp(52)));header.addView(title,new LinearLayout.LayoutParams(0,-2,1));screen.addView(header);
+        header.addView(back,new LinearLayout.LayoutParams(dp(52),dp(52)));
+        LinearLayout.LayoutParams titleParams=new LinearLayout.LayoutParams(0,-2,1);
+        titleParams.setMarginStart(dp(12));header.addView(title,titleParams);
+        LinearLayout.LayoutParams headerParams=new LinearLayout.LayoutParams(-1,-2);
+        headerParams.bottomMargin=dp(12);screen.addView(header,headerParams);
         ScrollView scroll=new ScrollView(this);content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);scroll.addView(content);
         screen.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));error=text("",14,Color.rgb(255,112,140));screen.addView(error);
         setContentView(screen);ViewCompat.setOnApplyWindowInsetsListener(screen,(view,insets)->{
@@ -145,10 +149,8 @@ public final class ServerSettingsActivity extends AppCompatActivity {
     }
     private void loadListening(){
         boolean admin=section.key.equals("usage");
-        LinearLayout periods=new LinearLayout(this);
         String[] values={"7","30","all"},labels={"7 дней","30 дней","Всё время"};
-        for(int i=0;i<values.length;i++){final String value=values[i];Button item=button(labels[i]);item.setTextColor(period.equals(value)?Color.rgb(255,77,115):Color.WHITE);
-            item.setOnClickListener(v->{period=value;showSection();});periods.addView(item,new LinearLayout.LayoutParams(0,dp(52),1));}
+        LinearLayout periods=SettingsPeriodViews.create(this,labels,values,period,this::button,value->{period=value;showSection();});
         content.addView(periods);action("Обновить",this::showSection);note("Загрузка статистики…");
         request("GET",admin?"/admin/usage":"/statistics/me",null,legacy->request("GET",(admin?"/admin/listening":"/statistics/listening")+"?period="+period,null,measured->{
             // Leave period controls available while replacing the loading row.

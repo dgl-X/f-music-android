@@ -18,6 +18,61 @@ import static org.junit.Assert.*;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk=28,application=Application.class)
 public class ConnectManagerEventsTest {
+    private ConnectManager.Listener recorder(java.util.List<JSONObject> snapshots) {
+        return new ConnectManager.Listener() {
+            public void command(String action, JSONObject payload, ConnectManager.Completion completion) { fail("Foreign command executed"); }
+            public void state(JSONObject state) { snapshots.add(state); }
+            public void enabled(boolean enabled) {}
+            public JSONObject snapshot() { return new JSONObject(); }
+        };
+    }
+
+    @Test public void sessionIdentityAndAcknowledgementsAreIsolatedAcrossLogins() {
+        Context context = RuntimeEnvironment.getApplication();
+        String oldId = manager.deviceId();
+        new ConnectSessionScope(api).preferences(context).edit().putLong("last_command_id", 999)
+                .putLong("pending_command_id", 1000).commit();
+        ConnectManager same = new ConnectManager(context, api, recorder(new java.util.ArrayList<>()), Events::new);
+        assertEquals(oldId, same.deviceId());
+        api.cookie = "music_session=another-account";
+        assertEquals(0, new ConnectSessionScope(api).preferences(context).getLong("last_command_id", 0));
+        assertEquals(0, new ConnectSessionScope(api).preferences(context).getLong("pending_command_id", 0));
+        ConnectManager other = new ConnectManager(context, api, recorder(new java.util.ArrayList<>()), Events::new);
+        assertNotEquals(oldId, other.deviceId());
+        same.stop(); other.stop();
+    }
+
+    @Test public void stoppedManagerDoesNotReplayPreviousOwnerOrRevision() throws Exception {
+        manager.start(); idle();
+        var deliver = ConnectManager.class.getDeclaredMethod("deliverState", JSONObject.class);
+        deliver.setAccessible(true);
+        deliver.invoke(manager, new JSONObject().put("revision", 100).put("active_device_id", "old-owner"));
+        idle(); manager.stop();
+        java.util.List<JSONObject> snapshots = new java.util.ArrayList<>();
+        manager.observe(recorder(snapshots));
+        assertFalse(snapshots.get(0).has("active_device_id"));
+        manager.start(); idle();
+        assertTrue(snapshots.stream().anyMatch(state -> state.optLong("revision", -1) == 1));
+        manager.stop();
+    }
+
+    @Test public void cookieChangeRejectsLateStateAndOldManagerCannotRestartUnderNewLogin() throws Exception {
+        api.holdPoll = true;
+        manager.start(); idle();
+        ApiClient.Callback old = api.held;
+        assertNotNull(old);
+        api.cookie = "music_session=another-account";
+        old.success(new JSONObject().put("state", new JSONObject().put("revision", 99).put("active_device_id", "old-owner")));
+        idle();
+        java.util.List<JSONObject> snapshots = new java.util.ArrayList<>();
+        manager.observe(recorder(snapshots));
+        assertFalse(manager.enabled());
+        assertFalse(snapshots.get(0).has("active_device_id"));
+        int statuses = api.statuses;
+        manager.start(); idle();
+        assertEquals(statuses, api.statuses);
+        assertFalse(manager.enabled());
+    }
     private final class Api implements ConnectApi {
         int polls, writes, acks, statuses;
         String cookie="music_session=test";

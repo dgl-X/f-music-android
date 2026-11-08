@@ -42,12 +42,12 @@ public class ServerSettingsActivityTest {
         MainActivity activity=Robolectric.buildActivity(MainActivity.class).get();
         AppSettings settings=new AppSettings(RuntimeEnvironment.getApplication());settings.putString("library_scope","local");
         java.lang.reflect.Field prefs=MainActivity.class.getDeclaredField("settings");prefs.setAccessible(true);prefs.set(activity,settings);
-        java.lang.reflect.Field liked=MainActivity.class.getDeclaredField("likedOnly");liked.setAccessible(true);liked.setBoolean(activity,false);
+        activity.librarySection().likedOnly = false;
         java.lang.reflect.Method query=MainActivity.class.getDeclaredMethod("libraryQuery",String.class,boolean.class,int.class,int.class,String.class);query.setAccessible(true);
         java.lang.reflect.Method source=MainActivity.class.getDeclaredMethod("currentQueueSource");source.setAccessible(true);
         String local=source.invoke(activity).toString();assertTrue(query.invoke(activity,"newest",true,0,50,"").toString().contains("scope=local"));
         assertEquals(local,source.invoke(activity));settings.putString("library_scope","remote");assertNotEquals(local,source.invoke(activity));
-        liked.setBoolean(activity,true);assertFalse(query.invoke(activity,"newest",true,0,50,"").toString().contains("scope="));assertEquals("Мне нравится",source.invoke(activity));
+        activity.librarySection().likedOnly = true;assertFalse(query.invoke(activity,"newest",true,0,50,"").toString().contains("scope="));assertEquals("Мне нравится",source.invoke(activity));
     }
     private static final class Screen implements AutoCloseable {
         final org.robolectric.android.controller.ActivityController<ServerSettingsActivity> lifecycle;
@@ -84,6 +84,18 @@ public class ServerSettingsActivityTest {
             assertEquals(java.util.List.of("/me","/me"),screen.paths);
             screen.callbacks.get(1).success(new JSONObject().put("id",1).put("is_admin",0));screen.idle();
             assertEquals(2,screen.paths.size());
+        }
+    }
+    @Test public void sharedHeaderSeparatesBackTitleAndContentAcrossSections() throws Exception {
+        for (String section : java.util.List.of("listening", "password")) {
+            try (Screen screen = new Screen(section)) {
+                java.lang.reflect.Field field = ServerSettingsActivity.class.getDeclaredField("screen");
+                field.setAccessible(true);
+                android.widget.LinearLayout root = (android.widget.LinearLayout) field.get(screen.activity);
+                android.view.ViewGroup header = (android.view.ViewGroup) root.getChildAt(0);
+                assertTrue(((android.widget.LinearLayout.LayoutParams) header.getLayoutParams()).bottomMargin > 0);
+                assertTrue(((android.widget.LinearLayout.LayoutParams) header.getChildAt(1).getLayoutParams()).getMarginStart() > 0);
+            }
         }
     }
     @Test public void stoppedSettingsDeferResultUntilStartedWithoutResendingMutation() throws Exception {

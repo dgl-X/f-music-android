@@ -23,6 +23,7 @@ final class ConnectSessionPlayer extends ForwardingPlayer {
         void previous();
     }
     private final Remote connect;
+    private final Player localPlayer;
     private final Set<Player.Listener> listeners=new LinkedHashSet<>();
     private final java.util.Map<Player.Listener,Player.Listener> bridges=new java.util.HashMap<>();
     private ConnectSessionTimeline remoteTimeline;
@@ -33,7 +34,7 @@ final class ConnectSessionPlayer extends ForwardingPlayer {
     private MediaItem previouslyShown;
 
     ConnectSessionPlayer(Player player,Remote connect){
-        super(player);this.connect=connect;
+        super(player);this.connect=connect;this.localPlayer=player;
         connect.sessionStateListener(this::stateChanged);
         refreshTimeline();previouslyRemote=remoteActive();previouslyShown=getCurrentMediaItem();
     }
@@ -59,6 +60,24 @@ final class ConnectSessionPlayer extends ForwardingPlayer {
     private void seek(String action,long position,Runnable local){
         JSONObject payload=new JSONObject();try{payload.put("position_seconds",Math.max(0,position)/1000.0);}catch(Exception ignored){}
         route(action,payload,local);
+    }
+    @Override public void setShuffleModeEnabled(boolean enabled) {
+        JSONObject payload=new JSONObject();try{payload.put("enabled",enabled);}catch(Exception ignored){}
+        route("set_shuffle",payload,()->{
+            // Restored Connect orders can be sequential. A new local shuffle must
+            // generate a permutation, rather than merely enabling that old order.
+            if(enabled&&!localPlayer.getShuffleModeEnabled()&&localPlayer instanceof androidx.media3.exoplayer.ExoPlayer){
+                java.util.List<Integer> indexes=new java.util.ArrayList<>();
+                int current=localPlayer.getCurrentMediaItemIndex();
+                for(int i=0;i<localPlayer.getMediaItemCount();i++)if(i!=current)indexes.add(i);
+                java.util.Collections.shuffle(indexes);
+                if(current>=0&&current<localPlayer.getMediaItemCount())indexes.add(0,current);
+                int[] order=new int[indexes.size()];for(int i=0;i<order.length;i++)order[i]=indexes.get(i);
+                ((androidx.media3.exoplayer.ExoPlayer)localPlayer).setShuffleOrder(
+                        new androidx.media3.exoplayer.source.ShuffleOrder.DefaultShuffleOrder(order,new java.util.Random().nextLong()));
+            }
+            super.setShuffleModeEnabled(enabled);
+        });
     }
     @Override public void play(){route("play",new JSONObject(),()->super.play());}
     @Override public void pause(){route("pause",new JSONObject(),()->super.pause());}

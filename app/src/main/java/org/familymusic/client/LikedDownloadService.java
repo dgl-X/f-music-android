@@ -38,6 +38,12 @@ public final class LikedDownloadService extends Service {
     private final AtomicBoolean running = new AtomicBoolean(false);
     private SharedPreferences state;
     private OfflineStore offline;
+    private String ownerOrigin, ownerCookie;
+
+    static SharedPreferences stateForServer(Context context) {
+        ServerStorageScope scope = new ServerStorageScope(context, ApiClient.ORIGIN);
+        return context.getSharedPreferences("liked_download" + scope.suffix, MODE_PRIVATE);
+    }
 
     static void enqueue(Context context) {
         context.startForegroundService(new Intent(context, LikedDownloadService.class));
@@ -46,7 +52,9 @@ public final class LikedDownloadService extends Service {
     @Override public void onCreate() {
         super.onCreate();
         ApiClient.initialize(this);
-        state = getSharedPreferences("liked_download", MODE_PRIVATE);
+        ownerOrigin = ApiClient.ORIGIN;
+        ownerCookie = getSharedPreferences("session", MODE_PRIVATE).getString("cookie", "");
+        state = stateForServer(this);
         offline = new OfflineStore(this);
         getSystemService(NotificationManager.class).createNotificationChannel(
                 new NotificationChannel(CHANNEL, "Скачивание понравившихся", NotificationManager.IMPORTANCE_LOW));
@@ -65,9 +73,10 @@ public final class LikedDownloadService extends Service {
             int total = tracks.size();
             if (total == 0) { finish("В «Мне нравится» пока нет треков", 0, 0, 0); return; }
             publish("Подготовлено: " + total, 0, total, false, false, 0);
-            String cookie = getSharedPreferences("session", MODE_PRIVATE).getString("cookie", "");
+            String cookie = ownerCookie;
             String quality = new AppSettings(this).downloadQuality();
             for (Track track : tracks) {
+                requireOwner();
                 if (track.remote && !track.streamAvailable) { failed++; publish(track.artist + " — " + track.title + " · сервер недоступен", completed + failed, total, false, false, failed); continue; }
                 if (offline.contains(track.id)) {
                     completed++;
@@ -114,18 +123,26 @@ public final class LikedDownloadService extends Service {
     }
 
     private JSONObject request(String path) throws Exception {
-        HttpURLConnection connection = (HttpURLConnection) new URL(ApiClient.BASE + path).openConnection();
+        requireOwner();
+        HttpURLConnection connection = (HttpURLConnection) new URL(ownerOrigin + "/api/v1" + path).openConnection();
         try {
+            connection.setInstanceFollowRedirects(false);
             connection.setConnectTimeout(15000); connection.setReadTimeout(30000);
             connection.setRequestProperty("Accept", "application/json");
-            String cookie = getSharedPreferences("session", MODE_PRIVATE).getString("cookie", "");
+            String cookie = ownerCookie;
             if (!cookie.isEmpty()) connection.setRequestProperty("Cookie", cookie);
             int status = connection.getResponseCode(); InputStream stream = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
             StringBuilder text = new StringBuilder(); if (stream != null) try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) { String line; while ((line = reader.readLine()) != null) text.append(line); }
             JSONObject json = text.length() == 0 ? new JSONObject() : new JSONObject(text.toString());
             if (status < 200 || status >= 300) throw new Exception(json.optString("error", "Ошибка сервера: " + status));
+            requireOwner();
             return json;
         } finally { connection.disconnect(); }
+    }
+
+    private void requireOwner() throws java.io.IOException {
+        if (!ownerOrigin.equals(ApiClient.ORIGIN) || !ownerCookie.equals(getSharedPreferences("session", MODE_PRIVATE).getString("cookie", "")))
+            throw new java.io.IOException("Скачивание остановлено: сервер или аккаунт изменён");
     }
 
     private void publish(String message, int processed, int total, boolean indeterminate, boolean done, int failed) {

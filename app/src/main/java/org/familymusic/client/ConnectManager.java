@@ -29,8 +29,15 @@ final class ConnectManager {
     private final Listener listener;
     private Listener observer;
     private JSONObject latestState;
-    void observe(Listener value){observer=value;if(value!=null){value.enabled(enabled);if(latestState!=null)value.state(latestState);}}
+    void observe(Listener value) {
+        observer = value;
+        if (value != null) {
+            value.enabled(enabled());
+            value.state(scope.matches(api) && latestState != null ? latestState : new JSONObject());
+        }
+    }
     private final SharedPreferences preferences;
+    private final ConnectSessionScope scope;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final String deviceId;
     private final String deviceName;
@@ -63,11 +70,13 @@ final class ConnectManager {
     ConnectManager(Context context, ConnectApi api, Listener listener, java.util.function.Supplier<ConnectEventStream> eventFactory) {
         this.api = api; this.listener = listener;this.context=context.getApplicationContext();
         this.eventFactory=eventFactory;
-        preferences = context.getSharedPreferences("connect", Context.MODE_PRIVATE);
+        scope = new ConnectSessionScope(api);
+        preferences = scope.preferences(context);
         String saved = preferences.getString("device_id", "");
         if (saved.isEmpty()) { saved = "android_" + UUID.randomUUID().toString().replace("-", ""); preferences.edit().putString("device_id", saved).apply(); }
         deviceId = saved;
-        deviceName = preferences.getString("device_name", Build.MANUFACTURER + " " + Build.MODEL);
+        deviceName = context.getSharedPreferences("connect", Context.MODE_PRIVATE)
+                .getString("device_name", Build.MANUFACTURER + " " + Build.MODEL);
         lastCommandId = preferences.getLong("last_command_id", 0);
         pendingCommandId = preferences.getLong("pending_command_id", 0);
         pendingCommandSuccess = preferences.getBoolean("pending_command_success", false);
@@ -76,7 +85,7 @@ final class ConnectManager {
     }
 
     String deviceId() { return deviceId; }
-    boolean enabled() { return enabled; }
+    boolean enabled() { return enabled && scope.matches(api); }
     String connection() { return connection; }
     JSONObject diagnostics() {
         JSONObject result=new JSONObject();
@@ -93,42 +102,46 @@ final class ConnectManager {
 
     synchronized void start() {
         stop();
+        if (!scope.matches(api)) return;
         running=true;
         sessionOrigin=api.origin();sessionCookie=api.cookie();
         int currentGeneration = generation;
         api.get("/connect/status", new ApiClient.Callback() {
             @Override public void success(JSONObject json) {
-                if (currentGeneration != generation) return;
-                enabled = json.optBoolean("enabled"); handler.post(() -> {listener.enabled(enabled);if(observer!=null)observer.enabled(enabled);});
+                if (!current(currentGeneration)) return;
+                enabled = json.optBoolean("enabled"); handler.post(() -> {if (!current(currentGeneration)) return; listener.enabled(enabled);if(observer!=null)observer.enabled(enabled);});
                 if (enabled) register(currentGeneration,json);else suspend();
             }
-            @Override public void failure(String message) { if(currentGeneration!=generation)return;suspend(); }
+            @Override public void failure(String message) { if(!current(currentGeneration))return;suspend(); }
         });
     }
 
-    synchronized void stop() { generation++;running=false;handler.removeCallbacks(pollTask);handler.removeCallbacks(statusTask);if(events!=null){events.close();events=null;} enabled = false; polling = false; commandInFlight = false;pollAgain=false;statusInFlight=false;stateUpdateInFlight=false;queuedState=null; }
+    synchronized void stop() { generation++;running=false;handler.removeCallbacks(pollTask);handler.removeCallbacks(statusTask);if(events!=null){events.close();events=null;} enabled = false; polling = false; commandInFlight = false;pollAgain=false;statusInFlight=false;stateUpdateInFlight=false;queuedState=null; latestState=null;activeDeviceId="";playbackEpoch=0;stateRevision.reset(); }
 
     private synchronized void suspend(){
         boolean resume=running;stop();running=resume;queuedState=null;latestState=null;pendingCommandId=0;pendingCommandState=null;
         preferences.edit().remove("pending_command_id").remove("pending_command_success").remove("pending_command_error").remove("pending_command_state").apply();
-        handler.post(()->{JSONObject empty=new JSONObject();listener.state(empty);listener.enabled(false);if(observer!=null){observer.state(empty);observer.enabled(false);}});
+        int suspendedGeneration = generation;
+        handler.post(()->{if (!current(suspendedGeneration)) return; JSONObject empty=new JSONObject();listener.state(empty);listener.enabled(false);if(observer!=null){observer.state(empty);observer.enabled(false);}});
         if(running)handler.postDelayed(statusTask,15000);
     }
 
     private void register(int currentGeneration, JSONObject status) {
-        if (!enabled || currentGeneration != generation) return;
+        if (!enabled || !current(currentGeneration)) return;
         JSONObject body = new JSONObject(), capabilities = new JSONObject();
         try {
             capabilities.put("playback", true).put("playback_ready", true).put("transfer_prepare", true).put("seek", true).put("volume", true).put("shuffle", true).put("repeat", true);
             body.put("id", deviceId).put("name", deviceName).put("client_type", "android").put("capabilities", capabilities);
         } catch (Exception ignored) {}
         api.post("/connect/devices", body, new ApiClient.Callback() {
-            @Override public void success(JSONObject json) { handler.post(()->{if(currentGeneration!=generation)return;deliverState(json.optJSONObject("state"));configureEvents(status);requestPoll();scheduleStatus();}); }
-            @Override public void failure(String message) { if(currentGeneration==generation)handler.postDelayed(()->register(currentGeneration,status), 5000); }
+            @Override public void success(JSONObject json) { handler.post(()->{if(!current(currentGeneration))return;deliverState(json.optJSONObject("state"));configureEvents(status);requestPoll();scheduleStatus();}); }
+            @Override public void failure(String message) { if(current(currentGeneration))handler.postDelayed(()->register(currentGeneration,status), 5000); }
         });
     }
 
     private void scheduleStatus(){handler.removeCallbacks(statusTask);if(running)handler.postDelayed(statusTask,15000);}
+
+    private boolean current(int expectedGeneration) { return expectedGeneration == generation && scope.matches(api); }
 
     private boolean sameSession(){return sessionOrigin.equals(api.origin())&&sessionCookie.equals(api.cookie())&&!sessionCookie.isEmpty();}
 
@@ -137,9 +150,9 @@ final class ConnectManager {
         if(statusInFlight)return;
         statusInFlight=true;int currentGeneration=generation;
         api.get("/connect/status",new ApiClient.Callback(){
-            @Override public void success(JSONObject json){handler.post(()->{if(currentGeneration!=generation)return;statusInFlight=false;if(!json.optBoolean("enabled")){suspend();return;}configureEvents(json);scheduleStatus();});}
-            @Override public void failure(String message){handler.post(()->{if(currentGeneration!=generation)return;statusInFlight=false;scheduleStatus();});}
-            @Override public void failure(int status,String message){if(status==401){handler.post(()->{if(currentGeneration==generation)suspend();});}else failure(message);}
+            @Override public void success(JSONObject json){handler.post(()->{if(!current(currentGeneration))return;statusInFlight=false;if(!json.optBoolean("enabled")){suspend();return;}configureEvents(json);scheduleStatus();});}
+            @Override public void failure(String message){handler.post(()->{if(!current(currentGeneration))return;statusInFlight=false;scheduleStatus();});}
+            @Override public void failure(int status,String message){if(status==401){handler.post(()->{if(current(currentGeneration))suspend();});}else failure(message);}
         });
     }
 
@@ -151,9 +164,9 @@ final class ConnectManager {
         if(events!=null)return;
         int currentGeneration=generation;
         events=eventFactory.get();
-        events.start(sessionOrigin,sessionCookie,deviceId,()->running&&currentGeneration==generation&&sameSession(),new ConnectEventStream.Listener(){
-            @Override public void hint(){handler.post(()->{if(currentGeneration==generation&&enabled)requestPoll();});}
-            @Override public void disconnected(){handler.post(()->{if(currentGeneration==generation&&enabled)requestPoll();});}
+        events.start(sessionOrigin,sessionCookie,deviceId,()->running&&current(currentGeneration)&&sameSession(),new ConnectEventStream.Listener(){
+            @Override public void hint(){handler.post(()->{if(current(currentGeneration)&&enabled)requestPoll();});}
+            @Override public void disconnected(){handler.post(()->{if(current(currentGeneration)&&enabled)requestPoll();});}
         });
     }
 
@@ -178,14 +191,14 @@ final class ConnectManager {
         api.get("/connect/commands?device_id=" + deviceId + "&after=" + lastCommandId, new ApiClient.Callback() {
             @Override public void success(JSONObject json) {
                 handler.post(()->{
-                if(currentGeneration!=generation)return;
+                if(!current(currentGeneration))return;
                 polling = false; deliverState(json.optJSONObject("state"));
                 JSONArray items=json.optJSONArray("items");if(items!=null)for(int i=0;i<items.length()&&!commandInFlight;i++){JSONObject command=items.optJSONObject(i);if(command!=null&&command.optLong("id")>lastCommandId)dispatch(command);}
                 schedulePoll(1500);
                 });
             }
-            @Override public void failure(String message) { handler.post(()->{if(currentGeneration!=generation)return;connectionLost();polling=false;pollAgain=false;handler.postDelayed(pollTask,4000);}); }
-            @Override public void failure(int status,String message) { if(currentGeneration!=generation)return;if(status==401||status==404&&message.contains("Connect")){handler.post(()->{if(currentGeneration==generation)suspend();});return;}failure(message); }
+            @Override public void failure(String message) { handler.post(()->{if(!current(currentGeneration))return;connectionLost();polling=false;pollAgain=false;handler.postDelayed(pollTask,4000);}); }
+            @Override public void failure(int status,String message) { if(!current(currentGeneration))return;if(status==401||status==404&&message.contains("Connect")){handler.post(()->{if(current(currentGeneration))suspend();});return;}failure(message); }
         });
     }
 
@@ -198,7 +211,7 @@ final class ConnectManager {
         String action=command.optString("action");long commandEpoch=payload.optLong("playback_epoch",playbackEpoch);
         if((action.equals("deactivate")&&commandEpoch<playbackEpoch)||(!action.equals("transfer")&&!action.equals("deactivate")&&commandEpoch!=playbackEpoch)){rememberAndAck(id,false,"Устаревшая эпоха команды");return;}
         int currentGeneration=generation;
-        handler.post(()->{if(!enabled||currentGeneration!=generation)return;listener.command(action,payload,(success,error)->{if(enabled&&currentGeneration==generation)rememberAndAck(id,success,error);});});
+        handler.post(()->{if(!enabled||!current(currentGeneration))return;listener.command(action,payload,(success,error)->{if(enabled&&current(currentGeneration))rememberAndAck(id,success,error);});});
     }
 
     private void rememberAndAck(long id,boolean success,String error){
@@ -215,8 +228,8 @@ final class ConnectManager {
         int currentGeneration=generation;
         JSONObject body=new JSONObject(),result=new JSONObject();try{body.put("device_id",deviceId).put("success",success);if(error!=null&&!error.isEmpty())result.put("error",error);if(pendingCommandState!=null)result.put("state",pendingCommandState);body.put("result",result);}catch(Exception ignored){}
         api.post("/connect/commands/"+id+"/ack",body,new ApiClient.Callback(){
-            @Override public void success(JSONObject json){handler.post(()->{if(currentGeneration!=generation)return;lastCommandId=Math.max(lastCommandId,id);pendingCommandId=0;preferences.edit().putLong("last_command_id",lastCommandId).remove("pending_command_id").remove("pending_command_success").remove("pending_command_error").apply();commandInFlight=false;deliverState(json.optJSONObject("state"));requestPoll();});}
-            @Override public void failure(String message){handler.post(()->{if(currentGeneration!=generation)return;connectionLost();DiagnosticLog.add(context,"Connect ACK retry id="+id);commandInFlight=false;handler.removeCallbacks(pollTask);handler.postDelayed(pollTask,1500);});}
+            @Override public void success(JSONObject json){handler.post(()->{if(!current(currentGeneration))return;lastCommandId=Math.max(lastCommandId,id);pendingCommandId=0;preferences.edit().putLong("last_command_id",lastCommandId).remove("pending_command_id").remove("pending_command_success").remove("pending_command_error").apply();commandInFlight=false;deliverState(json.optJSONObject("state"));requestPoll();});}
+            @Override public void failure(String message){handler.post(()->{if(!current(currentGeneration))return;connectionLost();DiagnosticLog.add(context,"Connect ACK retry id="+id);commandInFlight=false;handler.removeCallbacks(pollTask);handler.postDelayed(pollTask,1500);});}
         });
     }
 
@@ -237,15 +250,16 @@ final class ConnectManager {
         int currentGeneration=generation;
         try{java.util.Iterator<String> keys=state.keys();while(keys.hasNext()){String key=keys.next();body.put(key,state.opt(key));}body.put("device_id",deviceId).put("playback_epoch",playbackEpoch);}catch(Exception ignored){stateUpdateInFlight=false;return;}
         api.put("/connect/state",body,new ApiClient.Callback(){
-            @Override public void success(JSONObject json){if(currentGeneration==generation){deliverState(json);finishStateUpdate();}}
-            @Override public void failure(String message){if(currentGeneration==generation)finishStateUpdate();}
-            @Override public void failure(int status,String message){if(currentGeneration!=generation)return;if(status==404&&message.contains("Connect"))suspend();else finishStateUpdate();}
+            @Override public void success(JSONObject json){if(current(currentGeneration)){deliverState(json);finishStateUpdate();}}
+            @Override public void failure(String message){if(current(currentGeneration))finishStateUpdate();}
+            @Override public void failure(int status,String message){if(!current(currentGeneration))return;if(status==404&&message.contains("Connect"))suspend();else finishStateUpdate();}
         });
     }
 
     private synchronized void finishStateUpdate(){stateUpdateInFlight=false;sendQueuedState();}
 
     private void deliverState(JSONObject state){
+        if (!running || !scope.matches(api)) return;
         contact();
         if(state==null||!stateRevision.accept(state.optLong("revision",-1)))return;
         long nextEpoch=Math.max(0,state.optLong("playback_epoch",playbackEpoch));
@@ -253,6 +267,6 @@ final class ConnectManager {
         if(nextEpoch!=playbackEpoch||!nextOwner.equals(activeDeviceId))DiagnosticLog.add(context,"Connect owner changed epoch="+nextEpoch+" owner="+(nextOwner.isEmpty()?"none":deviceId.equals(nextOwner)?"local":"remote"));
         playbackEpoch=nextEpoch;activeDeviceId=nextOwner;latestState=state;
         int currentGeneration=generation;
-        handler.post(()->{if(currentGeneration!=generation)return;listener.state(state);if(observer!=null)observer.state(state);});
+        handler.post(()->{if(!current(currentGeneration))return;listener.state(state);if(observer!=null)observer.state(state);});
     }
 }
