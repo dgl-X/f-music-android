@@ -34,8 +34,8 @@ public class PlaylistChooserViewsTest {
 
     @Test public void emptyPageKeepsSeparateCloseAndCreateActions() {
         View root = page(null);
-        assertNotNull(find(root, "Здесь появятся ваши плейлисты\nНажмите ＋, чтобы создать первый"));
-        find(root, "‹").performClick(); find(root, "＋").performClick();
+        assertNotNull(find(root, "Пока нет плейлистов"));
+        find(root, "‹").performClick(); find(root, "Создать плейлист").performClick();
         assertEquals(List.of("close", "create"), events);
         assertTrue(covers.isEmpty());
     }
@@ -46,16 +46,29 @@ public class PlaylistChooserViewsTest {
         View root = page(new JSONArray().put(item));
         item.put("id", "other").put("title", "Другой");
         assertEquals(List.of("/api/v1/tracks/cover/cover"), covers);
-        assertNotNull(find(root, "3 треков · duration=120.0"));
+        assertNotNull(find(root, "3 трека · duration=120.0"));
         View title = find(root, "Первый");
         ((View) title.getParent().getParent()).performClick();
         find(root, "⋮").performClick();
         assertEquals(List.of("open:one:Первый", "manage:one:Первый"), events);
     }
 
+    @Test
+    @Config(qualifiers = "w320dp-h540dp-mdpi")
+    public void emptyStateActionFitsOnCompactScreen() {
+        LinearLayout root = page(null);
+        root.measure(View.MeasureSpec.makeMeasureSpec(320, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(540, View.MeasureSpec.EXACTLY));
+        root.layout(0, 0, 320, 540);
+        View create = find(root, "Создать плейлист");
+        assertEquals(View.VISIBLE, create.getVisibility());
+        assertTrue(create.getWidth() <= 320);
+        assertTrue(create.getHeight() >= 48);
+    }
+
     @Test public void malformedRowsAreSkippedAndMissingCoverDoesNotLoad() throws Exception {
         View root = page(new JSONArray().put(JSONObject.NULL)
-                .put(new JSONObject().put("id", "one").put("title", "Без обложки")));
+                .put(new JSONObject().put("id", "one").put("title", "Без обложки").put("cover_track_id", JSONObject.NULL)));
         assertNotNull(find(root, "Без обложки"));
         assertTrue(covers.isEmpty());
     }

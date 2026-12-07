@@ -172,10 +172,11 @@ final class ApiClient implements ConnectApi {
         };
         final String requestOrigin, requestCookie;
         final long revision;
+        final boolean login = method.equals("POST") && path.equals("/login");
         synchronized (SESSION_LOCK) {
             if (!accepting || closed) { callback.failure(0, "Клиент закрыт"); return request; }
             pending.put(request, method.equals("GET") || method.equals("HEAD"));
-            if ("POST".equals(method) && "/login".equals(path)) sessionRevision++;
+            if (login) sessionRevision++;
             revision = sessionRevision;
             requestOrigin = expectedOrigin == null ? ORIGIN : expectedOrigin;
             requestCookie = expectedCookie == null ? cookie() : expectedCookie;
@@ -198,7 +199,7 @@ final class ApiClient implements ConnectApi {
                 connection.setReadTimeout(30000);
                 connection.setRequestProperty("Accept", "application/json");
                 addClientHeaders(connection);
-                String cookie = requestCookie;
+                String cookie = login ? "" : requestCookie;
                 if (!cookie.isEmpty()) connection.setRequestProperty("Cookie", cookie);
                 if (!method.equals("GET") && !method.equals("HEAD") && !cookie.isEmpty()) connection.setRequestProperty("Origin", requestOrigin);
                 if (body != null) {
@@ -209,7 +210,7 @@ final class ApiClient implements ConnectApi {
                 }
                 int status = connection.getResponseCode();
                 if(status>=400||SystemClock.elapsedRealtime()-started>=2000)DiagnosticLog.add(context,"api id="+requestId+" method="+method+" category="+diagnosticCategory(path)+" status="+status+" elapsed_ms="+(SystemClock.elapsedRealtime()-started));
-                String setCookie = connection.getHeaderField("Set-Cookie");
+                String sessionCookie = responseSessionCookie(connection);
                 InputStream stream = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
                 String text = read(stream);
                 JSONObject json = text.isEmpty() ? new JSONObject() : new JSONObject(text);
@@ -218,9 +219,13 @@ final class ApiClient implements ConnectApi {
                     synchronized (request) {
                         if (request.isCancelled()) return;
                         if (!current(revision, requestOrigin, requestCookie)) { callback.failure(0,"Сессия изменена"); return; }
-                        if (expectedOrigin == null && setCookie != null && setCookie.startsWith("music_session=")
-                                && status >= 200 && status < 300) {
-                            String value = setCookie.split(";", 2)[0];
+                        if (login && status >= 200 && status < 300 &&
+                                (sessionCookie == null || sessionCookie.equals("music_session="))) {
+                            callback.failure(0, "Сервер не передал сессию. Попробуй войти ещё раз");
+                            return;
+                        }
+                        if (expectedOrigin == null && sessionCookie != null && status >= 200 && status < 300) {
+                            String value = sessionCookie;
                             if (!value.equals(requestCookie)) sessionRevision++;
                             if (value.endsWith("=")) preferences.edit().remove("cookie").apply();
                             else preferences.edit().putString("cookie", value).apply();
@@ -242,6 +247,25 @@ final class ApiClient implements ConnectApi {
         try { executor.execute(work); }
         catch (java.util.concurrent.RejectedExecutionException error) { request.release(); callback.failure(0,"Клиент закрыт"); }
         return request;
+    }
+
+    private static String responseSessionCookie(HttpURLConnection connection) {
+        String first = sessionCookiePair(connection.getHeaderField("Set-Cookie"));
+        if (first != null && !first.equals("music_session=")) return first;
+        for (Map.Entry<String, java.util.List<String>> field : connection.getHeaderFields().entrySet()) {
+            if (!"Set-Cookie".equalsIgnoreCase(field.getKey())) continue;
+            for (String header : field.getValue()) {
+                String value = sessionCookiePair(header);
+                if (value != null) return value;
+            }
+        }
+        return first;
+    }
+
+    private static String sessionCookiePair(String header) {
+        if (header == null) return null;
+        String pair = header.split(";", 2)[0].trim();
+        return pair.startsWith("music_session=") ? pair : null;
     }
 
     private boolean current(long revision, String origin, String cookie) {

@@ -7,6 +7,7 @@ import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import java.util.ArrayList;
 import java.util.List;
@@ -44,16 +45,21 @@ public class CollectionPageViewsTest {
     }
     private int dp(int value) { return Math.round(value * RuntimeEnvironment.getApplication().getResources().getDisplayMetrics().density); }
 
-    @Test public void albumKeepsCoverDurationAndSymmetricHeader() throws Exception {
+    private ViewGroup hero(CollectionPageViews.Page page) {
+        ScrollView scroll = (ScrollView) page.screen.getChildAt(1);
+        return (ViewGroup) ((ViewGroup) scroll.getChildAt(0)).getChildAt(0);
+    }
+
+    @Test public void albumKeepsCoverDurationAndReadableHeader() throws Exception {
         CollectionPageViews.Page page = views().create("Artist", "Album", List.of(track("a", "", 61.9), track("b", "/cover", 60.9)), false, new Actions());
         assertEquals(List.of("/cover"), loaded);
-        assertNotNull(text(page.screen, "Artist · 2 треков · 2 мин."));
+        assertNotNull(text(page.screen, "Artist · 2 трека · 2 мин."));
         ViewGroup header = (ViewGroup)page.screen.getChildAt(0);
-        assertEquals(dp(52), header.getChildAt(0).getLayoutParams().width);
-        assertEquals(dp(52), header.getChildAt(2).getLayoutParams().width);
+        assertEquals(dp(48), header.getChildAt(0).getLayoutParams().width);
+        assertEquals(2, header.getChildCount());
         assertEquals(1f, ((LinearLayout.LayoutParams)header.getChildAt(1).getLayoutParams()).weight, 0);
-        ImageView artwork = (ImageView)((ViewGroup)page.screen.getChildAt(1)).getChildAt(0);
-        assertEquals(dp(112), artwork.getLayoutParams().width);assertTrue(artwork.getClipToOutline());
+        ImageView artwork = (ImageView)hero(page).getChildAt(0);
+        assertEquals(dp(200), artwork.getLayoutParams().width);assertTrue(artwork.getClipToOutline());
     }
 
     @Test public void albumActionsDelegateWithoutOwningPlayback() throws Exception {
@@ -66,12 +72,12 @@ public class CollectionPageViewsTest {
     @Test public void emptyCollectionDoesNotRequestPlayback() {
         Actions actions = new Actions();CollectionPageViews.Page page = views().create("Artist", "Album", List.of(), false, actions);
         text(page.screen, "▶ Слушать").performClick();text(page.screen, "Перемешать").performClick();
-        assertTrue(actions.plays.isEmpty());assertNotNull(text(page.screen, "Artist · 0 треков · 1 мин."));
+        assertTrue(actions.plays.isEmpty());assertNotNull(text(page.screen, "Artist · 0 треков"));
     }
 
     @Test public void artistHasRoundArtHiddenRelatedAlbumsAndNoAlbumDownload() throws Exception {
         CollectionPageViews.Page page = views().create("Artist", "", List.of(track("a", "", 0)), true, new Actions());
-        ImageView artwork = (ImageView)((ViewGroup)page.screen.getChildAt(1)).getChildAt(0);
+        ImageView artwork = (ImageView)hero(page).getChildAt(0);
         assertEquals(GradientDrawable.OVAL, ((GradientDrawable)artwork.getBackground()).getShape());
         assertSame(page.relatedAlbums, page.tracks.getChildAt(0));assertEquals(View.GONE, page.relatedAlbums.getVisibility());
         assertNull(text(page.screen, "↓  Скачать альбом"));assertTrue(loaded.isEmpty());
@@ -81,9 +87,9 @@ public class CollectionPageViewsTest {
         CollectionPageViews views = views();CollectionPageViews.Page page = views.create("Original", "Album", List.of(track("a", "/fallback", 120)), false, new Actions());
         int[] opens = {0};views.bindAlbum(page, new JSONObject().put("artist", "Updated").put("year", 2024).put("bio", "Album biography").put("image_url", "/album-cover"), () -> opens[0]++);
         assertEquals(List.of("/fallback", "/album-cover"), loaded);
-        TextView metadata = text(page.screen, "Updated · 1 треков · 2 мин. · 2024");assertNotNull(metadata);
+        TextView metadata = text(page.screen, "Updated · 1 трек · 2 мин. · 2024");assertNotNull(metadata);
         metadata.performClick();assertEquals(1, opens[0]);assertNotNull(text(page.screen, "Album biography"));
-        ViewGroup info = (ViewGroup)((ViewGroup)page.screen.getChildAt(1)).getChildAt(1);
+        ViewGroup info = (ViewGroup)hero(page).getChildAt(1);
         assertEquals("Album biography", ((TextView)info.getChildAt(2)).getText().toString());
     }
 
@@ -94,4 +100,31 @@ public class CollectionPageViewsTest {
         assertNotNull(metadata);assertFalse(metadata.hasOnClickListeners());
         assertEquals(List.of("/fallback"), loaded);assertNotNull(text(page.screen, "Artist biography"));
     }
+    @Test public void metadataRefreshReplacesBiographyWithoutDuplicatingIt() throws Exception {
+        CollectionPageViews views = views();
+        CollectionPageViews.Page page = views.create("Artist", "Album", List.of(track("a", "", 120)), false, new Actions());
+        views.bindAlbum(page, new JSONObject().put("artist", "Artist").put("bio", "First"), () -> {});
+        views.bindAlbum(page, new JSONObject().put("artist", "Artist").put("bio", "Updated"), () -> {});
+        assertNull(text(page.screen, "First"));
+        assertNotNull(text(page.screen, "Updated"));
+        ViewGroup info = (ViewGroup) hero(page).getChildAt(1);
+        assertEquals(3, info.getChildCount());
+        views.bindAlbum(page, new JSONObject().put("artist", "Artist").put("bio", ""), () -> {});
+        assertEquals(View.GONE, info.getChildAt(2).getVisibility());
+    }
+
+    @Test @Config(qualifiers="w320dp-h540dp-mdpi")
+    public void compactAlbumActionsStackWithoutLosingTheirCallbacks() throws Exception {
+        Actions actions = new Actions();
+        CollectionPageViews.Page page = views().create("Long Artist", "Album", List.of(track("a", "", 120)), false, actions);
+        page.screen.measure(View.MeasureSpec.makeMeasureSpec(320, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(540, View.MeasureSpec.EXACTLY));
+        page.screen.layout(0, 0, 320, 540);
+        View play = text(page.screen, "▶ Слушать"), shuffle = text(page.screen, "Перемешать");
+        assertEquals(LinearLayout.VERTICAL, ((LinearLayout) play.getParent()).getOrientation());
+        assertEquals(play.getWidth(), shuffle.getWidth());
+        play.performClick(); shuffle.performClick();
+        assertEquals(List.of(false, true), actions.plays);
+    }
+
 }

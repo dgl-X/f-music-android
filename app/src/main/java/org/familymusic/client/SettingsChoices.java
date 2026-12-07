@@ -58,8 +58,8 @@ final class SettingsChoices {
     }
 
     void chooseStartTab() {
-        String[] names = {"Мне нравится", "Все треки", "Офлайн", "Последний раздел"};
-        String[] values = {"liked", "all", "downloaded", "last"};
+        String[] names = {"Слушать", "Мне нравится", "Моя волна", "Все треки", "Офлайн", "История", "Последний раздел"};
+        String[] values = {"listen", "liked", "wave", "all", "downloaded", "history", "last"};
         choices.show("Стартовый раздел", names, java.util.Arrays.asList(values).indexOf(settings.startTab()), i -> { settings.putString("start_tab", values[i]); refresh.run(); });
     }
 }

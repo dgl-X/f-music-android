@@ -38,6 +38,11 @@ public final class PlaybackService extends MediaSessionService {
     private MediaSession mediaSession;
     private ExoPlayer audioPlayer;
     private ConnectPlayback connectPlayback;
+    private WavePlayback wave;
+    private DiscoveryPlayback discovery;
+    static DiscoveryPlayback discovery() { return activeInstance == null ? null : activeInstance.discovery; }
+    private ApiClient waveApi;
+    private OfflineStore waveOffline;
     private PlaybackListeningStatistics listeningStatistics;
     static void pauseListeningStatistics(int generation){if(activeInstance!=null&&activeInstance.listeningStatistics!=null)activeInstance.listeningStatistics.pauseCollection(generation);}
     static void refreshListeningStatistics(){if(activeInstance!=null&&activeInstance.listeningStatistics!=null)activeInstance.listeningStatistics.refreshCollection();}
@@ -68,7 +73,11 @@ public final class PlaybackService extends MediaSessionService {
         }catch(Exception ignored){}
         return result;
     }
-    static boolean requestPrevious(){if(activeInstance==null||activeInstance.connectPlayback==null)return false;activeInstance.connectPlayback.previous();return true;}
+    static boolean waveActive() { return activeInstance != null && activeInstance.wave != null && activeInstance.wave.active(); }
+    static WavePlayback wave() { return activeInstance == null ? null : activeInstance.wave; }
+    static void stopWave() { if (wave() != null) wave().stop(); }
+    static Track waveTrack(String id) { return wave() == null ? null : wave().track(id); }
+    static boolean requestPrevious(){if(waveActive()){wave().previous();return true;}if(activeInstance==null||activeInstance.connectPlayback==null)return false;activeInstance.connectPlayback.previous();return true;}
     static void setQueueSource(String source){if(activeInstance!=null&&activeInstance.connectPlayback!=null)activeInstance.connectPlayback.queueSource=source;}
     static String queueSource(){return activeInstance==null||activeInstance.connectPlayback==null?"":activeInstance.connectPlayback.queueSource;}
     private final ExecutorService prefetchExecutor = Executors.newSingleThreadExecutor();
@@ -94,6 +103,7 @@ public final class PlaybackService extends MediaSessionService {
     private ConnectivityManager.NetworkCallback networkCallback;
     private final NetworkLogGuard networkLogGuard = new NetworkLogGuard();
     private String countedSmartCacheMediaId = "";
+    private String waveHistoryId = "";
 
     @Override public void onCreate() {
         super.onCreate();
@@ -114,7 +124,7 @@ public final class PlaybackService extends MediaSessionService {
             .setLoadControl(loadControl)
             .build();
         audioPlayer=player;
-        player.setHandleAudioBecomingNoisy(true);
+        MusicAudioPolicy.configure(player);
         player.addListener(new Player.Listener() {
             @Override public void onMediaItemTransition(@Nullable MediaItem mediaItem, int reason) {
                 retryHandler.removeCallbacksAndMessages(null);
@@ -122,6 +132,8 @@ public final class PlaybackService extends MediaSessionService {
                 countedSmartCacheMediaId = "";
                 retryGuard.transition(mediaItem == null ? "" : mediaItem.mediaId);
                 DiagnosticLog.add(PlaybackService.this, "transition reason=" + reason + " track=" + (mediaItem == null ? "none" : mediaItem.mediaId) + " index=" + player.getCurrentMediaItemIndex());
+                if (wave == null || !wave.active() || reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) waveHistoryId = "";
+                recordWaveHistory(player);
                 schedulePrefetch(player);
                 scheduleMeaningfulListen(player);
                 skipUnavailableOfflineTransition(player, mediaItem, reason);
@@ -138,7 +150,7 @@ public final class PlaybackService extends MediaSessionService {
             }
             @Override public void onIsPlayingChanged(boolean isPlaying) {
                 DiagnosticLog.add(PlaybackService.this,"isPlaying="+isPlaying+" suppression="+player.getPlaybackSuppressionReason());
-                if (isPlaying) { schedulePrefetch(player); scheduleMeaningfulListen(player); }
+                if (isPlaying) { recordWaveHistory(player); schedulePrefetch(player); scheduleMeaningfulListen(player); }
                 else { prefetchHandler.removeCallbacksAndMessages(null); smartCacheHandler.removeCallbacksAndMessages(null); cancelPrefetch(); }
             }
             @Override public void onPositionDiscontinuity(Player.PositionInfo oldPosition, Player.PositionInfo newPosition, int reason) {
@@ -188,6 +200,7 @@ public final class PlaybackService extends MediaSessionService {
                 cancelPrefetch();
                 MediaItem current = player.getCurrentMediaItem();
                 String mediaId = current == null ? "" : current.mediaId;
+                if (discovery != null && discovery.active() && mediaId.startsWith("hitmos:")) return;
                 if(error.errorCode>=3000&&error.errorCode<5000&&PlaybackCache.get(PlaybackService.this).rejectNative(current)){
                     long position=Math.max(0,player.getCurrentPosition());int index=player.getCurrentMediaItemIndex();
                     DiagnosticLog.add(PlaybackService.this,"native decoder rejected, select AAC for current track");
@@ -252,10 +265,42 @@ public final class PlaybackService extends MediaSessionService {
         listeningStatistics=new PlaybackListeningStatistics(this,player,connectPlayback);
         Intent intent = new Intent(this, MainActivity.class);
         PendingIntent pendingIntent = PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        ConnectSessionPlayer sessionPlayer=new ConnectSessionPlayer(player,connectPlayback);
+        waveApi = new ApiClient(this);
+        waveOffline = new OfflineStore(this);
+        AppSettings waveSettings = new AppSettings(this);
+        SmartCacheCatalog waveCatalog = SmartCacheCatalog.get(this);
+        String waveScope;
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256").digest((ownerOrigin + "\n" + cookie).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            waveScope = android.util.Base64.encodeToString(digest, android.util.Base64.URL_SAFE | android.util.Base64.NO_WRAP);
+        } catch (java.security.NoSuchAlgorithmException impossible) { throw new IllegalStateException(impossible); }
+        java.util.function.Supplier<String> waveQuality = () -> {
+            ConnectivityManager networks = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+            NetworkCapabilities network = networks == null ? null : networks.getNetworkCapabilities(networks.getActiveNetwork());
+            return network != null && network.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                    ? waveSettings.wifiQuality() : waveSettings.mobileQuality();
+        };
+        wave = new WavePlayback(player,
+                (method, path, body, callback) -> waveApi.sessionRequest(method, path, body, ownerOrigin, cookie, callback),
+                track -> TrackMediaItems.create(track, waveOffline, ownerOrigin, waveQuality.get()),
+                getSharedPreferences("wave_" + waveScope, MODE_PRIVATE),
+                () -> ownerOrigin.equals(waveApi.origin()) && cookie.equals(waveApi.cookie()),
+                tracks -> waveCatalog.rememberAll(tracks, waveQuality.get()),
+                new WavePlayback.Renderer() {
+                    @Override public boolean enabled() { return connectPlayback.manager.enabled(); }
+                    @Override public String deviceId() { return connectPlayback.manager.deviceId(); }
+                    @Override public long playbackEpoch() { return connectPlayback.remoteState().optLong("playback_epoch"); }
+                });
+        discovery = new DiscoveryPlayback(player,
+                (method,path,body,callback) -> waveApi.sessionRequest(method,path,body,ownerOrigin,cookie,callback),
+                track -> TrackMediaItems.create(track,waveOffline,ownerOrigin,"original"),
+                () -> ownerOrigin.equals(waveApi.origin()) && cookie.equals(waveApi.cookie()));
+        connectPlayback.wave(wave);
+        ConnectSessionPlayer sessionPlayer=new ConnectSessionPlayer(player,connectPlayback,wave);
         mediaSession = new MediaSession.Builder(this, sessionPlayer)
             .setCallback(new MediaSession.Callback() {
                 @Override public int onPlayerCommandRequest(MediaSession session, MediaSession.ControllerInfo controller, int command) {
+                    if (command == Player.COMMAND_CHANGE_MEDIA_ITEMS && wave.active()) wave.stop();
                     if (command == Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM
                             || command == Player.COMMAND_SEEK_BACK
                             || command == Player.COMMAND_SEEK_FORWARD) {
@@ -268,8 +313,23 @@ public final class PlaybackService extends MediaSessionService {
             .setSessionActivity(pendingIntent)
             .setBitmapLoader(new SessionBitmapLoader(this, cookie))
             .build();
+        if (wave.active()) setQueueSource("Моя волна");
         long remaining = new AppSettings(this).sleepDeadline() - System.currentTimeMillis();
         if (remaining > 0) sleepHandler.postDelayed(sleepPause, remaining); else new AppSettings(this).putLong("sleep_deadline", 0);
+    }
+
+    private void recordWaveHistory(ExoPlayer player) {
+        MediaItem current = player.getCurrentMediaItem();
+        if (wave == null || !wave.active() || current == null || wave.track(current.mediaId) == null || !player.isPlaying()
+                || current.mediaId.equals(waveHistoryId)) return;
+        waveHistoryId = current.mediaId;
+        try {
+            waveApi.sessionRequest("POST", "/history", new org.json.JSONObject().put("track_id", current.mediaId), ownerOrigin, cookie,
+                    new ApiClient.Callback() {
+                        public void success(org.json.JSONObject json) {}
+                        public void failure(String message) {}
+                    });
+        } catch (org.json.JSONException ignored) {}
     }
 
     static boolean isUnavailableRemote(androidx.media3.common.PlaybackException error, String mediaId) {
@@ -525,6 +585,10 @@ public final class PlaybackService extends MediaSessionService {
 
     @Override public void onDestroy() {
         if(listeningStatistics!=null)listeningStatistics.close();
+        if(discovery!=null)discovery.close();
+        if(wave!=null)wave.close();
+        if(waveApi!=null)waveApi.close();
+        if(waveOffline!=null)waveOffline.finish();
         if(connectPlayback!=null)connectPlayback.close();
         if (activeInstance == this) activeInstance = null;
         cancelPrefetch();

@@ -17,6 +17,7 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ImageView;
 import android.widget.ImageButton;
+import android.widget.ProgressBar;
 import android.widget.SeekBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -77,6 +78,8 @@ final class PlaybackSection extends MusicUi {
 
     ImageButton playPause;
 
+    ProgressBar miniProgress;
+
     ImageView nowCover;
 
     Dialog playerDialog;
@@ -100,6 +103,7 @@ final class PlaybackSection extends MusicUi {
     ImageButton fullRepeat;
 
     ImageButton fullLike;
+    ImageButton fullDislike;
 
     SeekBar fullSeek;
 
@@ -123,6 +127,8 @@ final class PlaybackSection extends MusicUi {
 
     final Runnable progressUpdate = new Runnable() {
         @Override public void run() {
+            if (miniProgress == null) return;
+            updateMiniProgress();
             if (playerDialog != null && playerDialog.isShowing() && controller != null && fullSeek != null) {
                 long rawDuration = effectiveDuration();
                 long duration = rawDuration == androidx.media3.common.C.TIME_UNSET ? 0 : Math.max(0, rawDuration);
@@ -141,8 +147,8 @@ final class PlaybackSection extends MusicUi {
                     fullSeek.setEnabled(duration > 0);
                     fullTime.setText(formatTime(position) + "   ·   " + (duration > 0 ? formatTime(duration) : "—:—"));
                 }
-                progressHandler.postDelayed(this, 500);
             }
+            progressHandler.postDelayed(this, 500);
         }
     };
 
@@ -169,7 +175,59 @@ final class PlaybackSection extends MusicUi {
         nowPlaying = page.title;
         nowPlayingArtist = page.artist;
         playPause = page.playPause;
-        return page.bar;
+        miniProgress = page.progress;
+        progressHandler.removeCallbacks(progressUpdate);
+        progressHandler.post(progressUpdate);
+        return page.root;
+    }
+
+    private void updateMiniProgress() {
+        if (miniProgress == null) return;
+        long duration = effectiveDuration();
+        long position = host.connectRemoteActive() ? host.connectRemotePositionMs() : controller == null ? 0 : Math.max(0, controller.getCurrentPosition());
+        int progress = duration > 0 ? (int) Math.min(1000, Math.max(0, position * 1000 / duration)) : 0;
+        miniProgress.setProgress(progress);
+    }
+
+    private void stopWaveForSelection() {
+        if (!PlaybackService.waveActive()) return;
+        MediaItem current = controller == null ? null : controller.getCurrentMediaItem();
+        if (current != null && PlaybackService.waveTrack(current.mediaId) != null) stateRestored = false;
+        PlaybackService.stopWave();
+    }
+
+    WaveViews wavePage() {
+        WaveViews views = new WaveViews(activity, (path, image) -> host.images().load(path, image));
+        return views;
+    }
+
+    private void startWave(WaveViews views) {
+        WavePlayback target = PlaybackService.wave();
+        final MediaController expected = controller;
+        final int generation = queueBuildGeneration;
+        if (target == null || controller == null) { toast("Плеер ещё подключается"); return; }
+        if (target.busy()) return;
+        if (host.connectRemoteActive()) { toast("Сначала передай воспроизведение на этот телефон"); return; }
+        if (PlaybackService.wave() != target || controller != expected || generation != queueBuildGeneration) return;
+        queueBuildGeneration++; queueTrackPreparation.cancel(); target.start();
+    }
+
+    View createWavePage(WaveViews views) {
+        return views.createEmbedded(PlaybackService::wave, () -> startWave(views), this::openFullPlayer, this::togglePlayback);
+    }
+
+    void playWaveFromHome() {
+        WavePlayback wave = PlaybackService.wave();
+        if (wave != null && wave.active() && wave.currentTrack() != null) {
+            if (!wave.playWhenReady()) togglePlayback();
+        } else startWave(null);
+    }
+
+    void showWave() {
+        WaveViews views = wavePage();
+        Dialog dialog = views.create(PlaybackService::wave, () -> startWave(views), this::openFullPlayer, this::togglePlayback,
+                () -> host.unregisterReadDialog(views.dialog()));
+        host.registerReadDialog(dialog); views.show();
     }
 
     void playCurrentCollection(boolean shuffle) {
@@ -186,6 +244,7 @@ final class PlaybackSection extends MusicUi {
 
     void play(Track selected, int position) {
         if (!selected.streamAvailable) { toast("Сервер с этой песней временно недоступен"); return; }
+        stopWaveForSelection();
         final String sourceName = host.currentQueueSource();
         if (host.connectRemoteActive()) {
             JSONArray remoteQueue = host.connectSection().connectState.optJSONArray("queue"); boolean found = false;
@@ -325,6 +384,7 @@ final class PlaybackSection extends MusicUi {
             });
             return;
         }
+        stopWaveForSelection();
         queueBuildGeneration++;
         queueTrackPreparation.cancel();
         queueSource = sourceName;
@@ -354,6 +414,8 @@ final class PlaybackSection extends MusicUi {
         if (controller == null || controller.getCurrentMediaItem() == null) return null;
         String mediaId = controller.getCurrentMediaItem().mediaId;
         Track current = playbackTracks.get(mediaId);
+        if(current==null)current=PlaybackService.waveTrack(mediaId);
+        if(current==null && PlaybackService.discovery()!=null)current=PlaybackService.discovery().track(mediaId);
         if(current==null)current=PlaybackService.connectTrack(mediaId);
         if (current == null && host.librarySection().adapter != null) for (Track track : host.librarySection().adapter.tracks()) if (track.id.equals(mediaId)) { current = track; break; }
         return current;
@@ -368,20 +430,7 @@ final class PlaybackSection extends MusicUi {
 
     MediaItem mediaItemFor(Track track) {
         playbackTracks.put(track.id, track);
-        Bundle extras = new Bundle(); if (track.replayGainDb != null) extras.putDouble("replay_gain_db", track.replayGainDb);if(track.durationSeconds>0)extras.putLong("server_duration_ms",Math.round(track.durationSeconds*1000));
-        MediaMetadata.Builder metadata = new MediaMetadata.Builder().setTitle(track.title).setArtist(track.artist).setAlbumTitle(track.album).setExtras(extras);
-        String localCover = host.offline().cover(track.id);
-        if (!localCover.isEmpty()) metadata.setArtworkUri(Uri.parse(localCover));
-        else if (!track.coverUrl.isEmpty()) metadata.setArtworkUri(Uri.parse(ApiClient.ORIGIN + track.coverUrl));
-        boolean local = host.offline().contains(track.id);
-        String requestedQuality = streamQuality(), quality = track.cachedQuality.isEmpty() ? playbackQuality(track, requestedQuality) : track.cachedQuality;
-        String prepare = quality.equals("original") && !requestedQuality.equals("original") ? "&prepare=" + Uri.encode(requestedQuality.equals("compact") ? "aac_96" : "aac_192") : "";
-        String streamPath = track.streamPath(quality);
-        if (!track.remote) streamPath += prepare;
-        Uri source = local ? host.offline().uri(track.id) : Uri.parse(ApiClient.ORIGIN + streamPath);
-        MediaItem.Builder item = new MediaItem.Builder().setMediaId(track.id).setUri(source).setMediaMetadata(metadata.build());
-        if (!local) item.setCustomCacheKey(PlaybackCache.key(track.id, quality));
-        return item.build();
+        return TrackMediaItems.create(track, host.offline(), ApiClient.ORIGIN, streamQuality());
     }
 
     String streamQuality() {
@@ -393,6 +442,7 @@ final class PlaybackSection extends MusicUi {
     }
 
     void playNext(Track track, int position) {
+        if(PlaybackService.waveActive()){toast("Заверши волну, чтобы изменить очередь");return;}
         if (controller == null || controller.getCurrentMediaItem() == null) { play(track, position); return; }
         host.smartCacheCatalog().remember(track, track.cachedQuality.isEmpty() ? playbackQuality(track, streamQuality()) : track.cachedQuality);
         controller.addMediaItem(controller.getCurrentMediaItemIndex() + 1, mediaItemFor(track));
@@ -424,8 +474,14 @@ final class PlaybackSection extends MusicUi {
                     @Override public void onMediaItemTransition(@Nullable MediaItem mediaItem, int reason) {
                         if (controller != attachedController || !host.uiAlive()) return;
                         if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && !lastPlayingId.isEmpty()) host.saveListenedLikedTrack(lastPlayingId);
-                        if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && mediaItem != null) host.recordHistory(mediaItem.mediaId);
+                        if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && mediaItem != null && PlaybackService.waveTrack(mediaItem.mediaId) == null) host.recordHistory(mediaItem.mediaId);
                         lastPlayingId = mediaItem == null ? "" : mediaItem.mediaId;
+                        if (mediaItem != null && PlaybackService.waveTrack(mediaItem.mediaId) != null) {
+                            playbackTracks.clear();
+                            stateRestored = false;
+                            queueSource = "Моя волна";
+                            PlaybackService.setQueueSource(queueSource);
+                        }
                         updatePlayer();
                     }
                     @Override public void onPlaybackStateChanged(int state) {
@@ -456,31 +512,35 @@ final class PlaybackSection extends MusicUi {
             if (controller == null || nowPlaying == null) return;
             if (host.connectRemoteActive()) {
                 Track remote = host.connectSection().connectRemoteTrack;
-                nowPlaying.setText(remote == null ? "Воспроизведение на другом устройстве" : remote.title);
+                nowPlaying.setText(TrackTitle.format(remote == null ? "Воспроизведение на другом устройстве" : remote.title, activity.getColor(R.color.signal_muted)));
                 if (nowPlayingArtist != null) nowPlayingArtist.setText(remote == null ? "Family Music Connect" : remote.artist);
                 boolean playing = host.connectSection().connectState.optBoolean("playing");
                 playPause.setImageResource(playing ? R.drawable.ic_player_pause : R.drawable.ic_player_play);
                 playPause.setContentDescription(playing ? "Пауза на активном устройстве" : "Воспроизвести на активном устройстве");
                 if (remote == null || coverFor(remote).isEmpty()) showDefaultCover(nowCover); else host.images().load(coverFor(remote), nowCover);
+                if (host.librarySection().adapter != null) host.librarySection().adapter.setPlaying(remote == null ? "" : remote.id, playing);
+                updateMiniProgress();
                 updateFullPlayer();
                 return;
             }
             MediaMetadata metadata = controller.getMediaMetadata();
             CharSequence title = metadata.title;
             boolean emptyTitle = title == null || title.length() == 0;
-            nowPlaying.setText(emptyTitle ? "Выберите трек" : title);
+            nowPlaying.setText(TrackTitle.format(emptyTitle ? "Выберите трек" : title, activity.getColor(R.color.signal_muted)));
             if (nowPlayingArtist != null) nowPlayingArtist.setText(emptyTitle || metadata.artist == null ? "" : metadata.artist);
             playPause.setImageResource(controller.isPlaying() ? R.drawable.ic_player_pause : R.drawable.ic_player_play);
             playPause.setContentDescription(controller.isPlaying() ? "Пауза" : "Воспроизвести");
             String mediaId = controller.getCurrentMediaItem() == null ? "" : controller.getCurrentMediaItem().mediaId;
             Track current = host.librarySection().adapter == null ? null : host.librarySection().adapter.tracks().stream().filter(track -> track.id.equals(mediaId)).findFirst().orElse(null);
+            if (host.librarySection().adapter != null) host.librarySection().adapter.setPlaying(mediaId, controller.isPlaying());
             if (current == null) showDefaultCover(nowCover); else host.images().load(coverFor(current), nowCover);
+            updateMiniProgress();
             updateFullPlayer();
         });
     }
 
     void restorePlaybackState() {
-        if (controller == null) return;
+        if (controller == null || PlaybackService.waveActive()) return;
         if (controller.getMediaItemCount() > 0) {
             stateRestored = true;
             MediaItem current = controller.getCurrentMediaItem(); lastPlayingId = current == null ? "" : current.mediaId;
@@ -530,6 +590,8 @@ final class PlaybackSection extends MusicUi {
     }
 
     void savePlaybackState() {
+        if (PlaybackService.discovery()!=null && PlaybackService.discovery().active()) return;
+        if(PlaybackService.waveActive())return;
         if(connectPreparing||PlaybackService.connectPreparing())return;
         if(host.connectRemoteActive())return;
         if (!stateRestored || controller == null) return;
@@ -566,6 +628,7 @@ final class PlaybackSection extends MusicUi {
         fullArtist = page.fullArtist;
         fullQuality = page.fullQuality;
         fullLike = page.fullLike;
+        fullDislike = page.fullDislike;
         fullSeek = page.fullSeek;
         fullTime = page.fullTime;
         fullShuffle = page.fullShuffle;
@@ -577,6 +640,43 @@ final class PlaybackSection extends MusicUi {
             Track current = currentTrack();
             if (current == null) toast("Не удалось определить текущий трек");
             else host.setTrackLiked(current, !current.liked, -1);
+        });
+        fullDislike.setOnClickListener(view -> {
+            Track selected = currentTrack(); DiscoveryPlayback discovery = PlaybackService.discovery();
+            if (selected == null || host.connectRemoteActive()) return;
+            if (!selected.external && PlaybackService.waveActive()) {
+                boolean blocked = !selected.disliked;
+                fullDislike.setEnabled(false);
+                host.api().sessionRequest(blocked ? "POST" : "DELETE", "/tracks/" + selected.id + "/dislike",new JSONObject(),host.api().origin(),host.api().cookie(),new UiCallback(){
+                    @Override void ok(JSONObject result) {
+                        fullDislike.setEnabled(true);
+                        selected.disliked = blocked;
+                        if (blocked && currentTrack() != null && currentTrack().id.equals(selected.id) && PlaybackService.waveActive()) skipToNext();
+                        page.undoFeedback.setVisibility(blocked ? View.VISIBLE : View.GONE);
+                        page.undoFeedback.setText("Песня в конце волны · Отменить");
+                        page.undoFeedback.setOnClickListener(v -> host.api().sessionRequest("DELETE","/tracks/"+selected.id+"/dislike",new JSONObject(),host.api().origin(),host.api().cookie(),new UiCallback(){
+                            @Override void ok(JSONObject value) { selected.disliked=false;page.undoFeedback.setVisibility(View.GONE);updateFullPlayer(); }
+                            @Override void fail(String error) { toast(error); }
+                        }));
+                        updateFullPlayer();
+                    }
+                    @Override void fail(String message) { fullDislike.setEnabled(true); toast(message); }
+                });
+                return;
+            }
+            if (!selected.external || discovery == null) return;
+            fullDislike.setEnabled(false);
+            discovery.feedback(selected,true,message -> {
+                if (!page.screen.isAttachedToWindow()) return;
+                fullDislike.setEnabled(true);
+                if (!message.isEmpty()) { toast(message); return; }
+                page.undoFeedback.setVisibility(View.VISIBLE);
+                page.undoFeedback.setOnClickListener(v -> discovery.feedback(selected,false,error -> {
+                    if (!page.screen.isAttachedToWindow()) return;
+                    if (error.isEmpty()) page.undoFeedback.setVisibility(View.GONE); else toast(error);
+                }));
+                updateFullPlayer();
+            });
         });
         Runnable playPrevious = () -> { if(host.connectRemoteActive())host.connectSection().connectManager.command("previous",new JSONObject());else seekPrevious(); };
         Runnable playNext = this::skipToNext;
@@ -624,20 +724,22 @@ final class PlaybackSection extends MusicUi {
         boolean remotePlayback = host.connectRemoteActive();
         Track current = currentTrack();
         MediaMetadata metadata = controller.getMediaMetadata();
-        fullTitle.setText(remotePlayback ? current == null ? "Воспроизведение на другом устройстве" : current.title : metadata.title == null ? "Без названия" : metadata.title);
+        fullTitle.setText(TrackTitle.format(remotePlayback ? current == null ? "Воспроизведение на другом устройстве" : current.title : metadata.title == null ? "Без названия" : metadata.title, activity.getColor(R.color.signal_muted)));
         fullArtist.setText(remotePlayback ? current == null ? "Family Music Connect" : current.artist : metadata.artist == null ? "Неизвестный исполнитель" : metadata.artist);
         boolean playing = remotePlayback ? host.connectSection().connectState.optBoolean("playing") : controller.isPlaying();
         fullPlayPause.setImageResource(playing ? R.drawable.ic_player_pause : R.drawable.ic_player_play);
         fullPlayPause.setContentDescription(playing ? "Пауза" : "Воспроизвести");
         if (fullShuffle != null) {
+            fullShuffle.setEnabled(!PlaybackService.waveActive());
             boolean enabled = remotePlayback ? host.connectSection().connectState.optBoolean("shuffle") : controller.getShuffleModeEnabled();
-            fullShuffle.setColorFilter(enabled ? Color.rgb(255, 77, 115) : Color.rgb(167, 171, 182));
+            fullShuffle.setColorFilter(enabled ? activity.getColor(R.color.signal_accent) : activity.getColor(R.color.signal_muted));
             fullShuffle.setContentDescription(enabled ? "Перемешивание включено" : "Перемешивание выключено");
         }
         if (fullRepeat != null) {
+            fullRepeat.setEnabled(!PlaybackService.waveActive());
             int repeatMode = remotePlayback ? host.connectSection().connectState.optString("repeat_mode","off").equals("one") ? Player.REPEAT_MODE_ONE : host.connectSection().connectState.optString("repeat_mode","off").equals("all") ? Player.REPEAT_MODE_ALL : Player.REPEAT_MODE_OFF : controller.getRepeatMode();
             fullRepeat.setImageResource(repeatMode == Player.REPEAT_MODE_ONE ? R.drawable.ic_player_repeat_one : R.drawable.ic_player_repeat);
-            fullRepeat.setColorFilter(repeatMode == Player.REPEAT_MODE_OFF ? Color.rgb(167, 171, 182) : Color.rgb(255, 77, 115));
+            fullRepeat.setColorFilter(repeatMode == Player.REPEAT_MODE_OFF ? activity.getColor(R.color.signal_muted) : activity.getColor(R.color.signal_accent));
             fullRepeat.setContentDescription(repeatMode == Player.REPEAT_MODE_ONE ? "Повтор одного трека" : repeatMode == Player.REPEAT_MODE_ALL ? "Повтор очереди" : "Повтор выключен");
         }
         if (fullQuality != null) {
@@ -648,9 +750,14 @@ final class PlaybackSection extends MusicUi {
                 else if (actual.equals("aac_192")) fullQuality.setText("AAC 192 кбит/с"); else if (actual.equals("aac_96")) fullQuality.setText("AAC 96 кбит/с"); else if (actual.equals("original")) fullQuality.setText("Оригинал"); else fullQuality.setText("Профиль: " + qualityName(quality));
             }
         }
+        if (fullDislike != null) {
+            fullDislike.setVisibility(current != null && (current.external || PlaybackService.waveActive()) && !remotePlayback ? View.VISIBLE : View.GONE);
+            fullDislike.setContentDescription(current != null && current.disliked ? "Отменить дизлайк" : "Не рекомендовать эту песню");
+            fullDislike.setColorFilter(activity.getColor(current != null && current.disliked ? R.color.signal_danger : R.color.signal_muted));
+        }
         if (fullLike != null) {
             boolean liked = current != null && current.liked;
-            LikeIcon.bind(fullLike, liked, Color.WHITE);
+            LikeIcon.bind(fullLike, liked, activity.getColor(R.color.signal_text));
         }
         if (current != null) host.images().load(coverFor(current), fullCover);
         else if (!remotePlayback && metadata.artworkUri != null) {
@@ -668,6 +775,7 @@ final class PlaybackSection extends MusicUi {
     }
 
     void enableGlobalShuffle() {
+        if(PlaybackService.waveActive())return;
         if(host.connectRemoteActive()){toast("Управляй shuffle кнопкой плеера");return;}
         if (controller == null || controller.getCurrentMediaItem() == null) return;
         if (host.librarySection().downloadedOnly || host.librarySection().historyMode) { controller.setShuffleModeEnabled(true); updateFullPlayer(); savePlaybackState(); return; }
@@ -742,6 +850,7 @@ final class PlaybackSection extends MusicUi {
     }
 
     void showQueue() {
+        if(PlaybackService.waveActive()){showWave();return;}
         if(host.connectRemoteActive()){showRemoteQueue();return;}
         if (controller == null || controller.getMediaItemCount() == 0) { toast("Очередь пуста"); return; }
         if (queueDialog != null) queueDialog.dismiss();
@@ -782,6 +891,7 @@ final class PlaybackSection extends MusicUi {
     }
 
     void keepOnlyCurrent() {
+        if(PlaybackService.waveActive())return;
         if(host.connectRemoteActive())return;
         if (controller == null || controller.getMediaItemCount() == 0) return;
         int current = controller.getCurrentMediaItemIndex();
@@ -804,6 +914,7 @@ final class PlaybackSection extends MusicUi {
     void seekPrevious(){if(!PlaybackService.requestPrevious()&&controller!=null)controller.seekToPreviousMediaItem();}
 
     void skipToNext() {
+        if(PlaybackService.waveActive()){PlaybackService.wave().next();return;}
         if(PlaybackService.connectPreparing())return;
         if(host.connectRemoteActive()){host.connectSection().connectManager.command("next",new JSONObject());return;}
         if (controller == null) return;
@@ -824,6 +935,7 @@ final class PlaybackSection extends MusicUi {
         savePlaybackState();
         host.connectSection().reset();
         stateHandler.removeCallbacksAndMessages(null);
+        progressHandler.removeCallbacks(progressUpdate);
         controller = null;
         if (controllerFuture != null) { MediaController.releaseFuture(controllerFuture); controllerFuture = null; }
     }

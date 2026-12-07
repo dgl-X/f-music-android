@@ -1,7 +1,6 @@
 package org.familymusic.client;
 
 import android.content.Context;
-import android.graphics.Color;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
@@ -33,13 +32,13 @@ final class CollectionTrackViews {
             if (!"featured".equals(track.artistRole)) hasPrimary = true;
             if (track.discNumber > 1) multiDisc = true;
         }
-        target.addView(heading(album ? "ТРЕКИ" : hasPrimary ? "ПОПУЛЯРНЫЕ ТРЕКИ" : "С УЧАСТИЕМ ИСПОЛНИТЕЛЯ"));
+        target.addView(heading(album ? "Треки" : hasPrimary ? "Популярные треки" : "С участием исполнителя"));
         boolean featuredSection = !hasPrimary;
         int previousDisc = 0;
         for (int i = 0; i < tracks.size(); i++) {
             Track track = tracks.get(i);
             if (!album && !featuredSection && "featured".equals(track.artistRole)) {
-                target.addView(heading("С УЧАСТИЕМ ИСПОЛНИТЕЛЯ")); featuredSection = true;
+                target.addView(heading("С участием исполнителя")); featuredSection = true;
             }
             int disc = Math.max(1, track.discNumber);
             if (album && AlbumTrackPresentation.startsDisc(disc, previousDisc, multiDisc)) {
@@ -53,22 +52,35 @@ final class CollectionTrackViews {
 
     private View row(Track track, int position, String number, View like, View download, BiConsumer<Track, Integer> play) {
         LinearLayout row = new LinearLayout(context); row.setGravity(Gravity.CENTER_VERTICAL);
-        TextView index = label(number, 13, Color.rgb(140, 144, 155)); index.setGravity(Gravity.CENTER);
+        row.setMinimumHeight(dp(72));
+        row.setPadding(0, dp(8), 0, dp(8));
+        row.setFocusable(true);
+        row.setBackground(new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(context.getColor(R.color.signal_selected)), null, null));
+        TextView index = label(number, 13, context.getColor(R.color.signal_muted)); index.setGravity(Gravity.CENTER);
         LinearLayout names = new LinearLayout(context); names.setOrientation(LinearLayout.VERTICAL);
-        names.setBackgroundColor(Color.rgb(14, 16, 20));
-        TextView title = label(track.title, 15, Color.WHITE);
-        title.setSingleLine(true); title.setEllipsize(TextUtils.TruncateAt.END);
+        TextView title = label("", 15, context.getColor(R.color.signal_text));
+        title.setText(TrackTitle.format(track.title, context.getColor(R.color.signal_muted)));
+        title.setMaxLines(2); title.setTypeface(null, android.graphics.Typeface.BOLD); title.setEllipsize(TextUtils.TruncateAt.END);
         names.addView(title);
-        names.addView(label(track.artist + (track.year == null ? "" : " · " + track.year), 12, Color.rgb(167, 171, 182)));
-        row.addView(index, new LinearLayout.LayoutParams(dp(34), dp(54)));
-        row.addView(names, new LinearLayout.LayoutParams(0, dp(54), 1));
-        row.addView(like, new LinearLayout.LayoutParams(dp(44), dp(44)));
-        row.addView(download, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        TextView artist = label(track.artist + (track.year == null ? "" : " · " + track.year), 12, context.getColor(R.color.signal_muted));
+        artist.setSingleLine(true);
+        artist.setEllipsize(TextUtils.TruncateAt.END);
+        artist.setPadding(0, dp(4), 0, 0);
+        names.addView(artist);
+        index.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        row.addView(index, new LinearLayout.LayoutParams(dp(28), dp(54)));
+        row.addView(names, new LinearLayout.LayoutParams(0, -2, 1));
+        LinearLayout.LayoutParams likeSize = new LinearLayout.LayoutParams(dp(48), dp(48));
+        likeSize.setMarginStart(dp(8));
+        row.addView(like, likeSize);
+        row.addView(download, new LinearLayout.LayoutParams(dp(48), dp(48)));
         row.setOnClickListener(view -> play.accept(track, position)); return row;
     }
 
     private TextView heading(String text) {
-        TextView heading = label(text, 12, Color.rgb(145, 149, 160));
+        TextView heading = label(text, 18, context.getColor(R.color.signal_text));
+        heading.setTypeface(null, android.graphics.Typeface.BOLD);
         heading.setPadding(dp(4), dp(14), 0, dp(8)); return heading;
     }
     private TextView label(String text, int size, int color) {

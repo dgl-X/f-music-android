@@ -1,7 +1,6 @@
 package org.familymusic.client;
 
 import android.app.AlertDialog;
-import android.graphics.Color;
 import android.text.InputType;
 import android.view.View;
 import android.view.WindowManager;
@@ -37,7 +36,7 @@ final class AccountsSettingsScreen {
     }
 
     private EditText input(String hint){
-        EditText value=new EditText(host);value.setHint(hint);value.setTextColor(Color.WHITE);value.setHintTextColor(Color.GRAY);
+        EditText value=new EditText(host);value.setHint(hint);value.setTextColor(host.getColor(R.color.signal_text));value.setHintTextColor(host.getColor(R.color.signal_muted));
         value.setInputType(InputType.TYPE_CLASS_TEXT);value.setSingleLine(true);value.setSaveEnabled(false);
         value.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);content.addView(value);return value;
     }

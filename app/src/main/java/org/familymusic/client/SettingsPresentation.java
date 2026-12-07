@@ -8,7 +8,18 @@ final class SettingsPresentation {
 
     static String sizeName(long bytes) { if (bytes == 0) return "выключена"; long mb = bytes / 1024 / 1024; return mb >= 1024 ? (mb / 1024) + " ГБ" : mb + " МБ"; }
 
-    static String startTabName(String value) { return value.equals("all") ? "Все треки" : value.equals("downloaded") ? "Офлайн" : value.equals("last") ? "Последний" : "Мне нравится"; }
+    static String startTabName(String value) {
+        return switch (value) {
+            case "listen" -> "Слушать";
+            case "wave" -> "Моя волна";
+            case "all" -> "Все треки";
+            case "downloaded" -> "Офлайн";
+            case "history" -> "История";
+            case "last" -> "Последний";
+            default -> "Мне нравится";
+        };
+    }
+
 
     static String humanBytes(long bytes) { if (bytes >= 1024L * 1024 * 1024) return String.format(java.util.Locale.getDefault(), "%.1f ГБ", bytes / 1073741824.0); if (bytes >= 1024L * 1024) return String.format(java.util.Locale.getDefault(), "%.1f МБ", bytes / 1048576.0); return Math.max(0, bytes / 1024) + " КБ"; }
 

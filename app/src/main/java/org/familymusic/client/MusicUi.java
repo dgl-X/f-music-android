@@ -30,50 +30,63 @@ class MusicUi {
     protected void runOnUiThread(Runnable action) { activity.runOnUiThread(action); }
     protected boolean isFinishing() { return activity.isFinishing(); }
     protected boolean isDestroyed() { return activity.isDestroyed(); }
-    protected LinearLayout column() { LinearLayout view = new LinearLayout(activity); view.setOrientation(LinearLayout.VERTICAL); view.setBackgroundColor(Color.rgb(14, 16, 20)); return view; }
+    protected LinearLayout column() { LinearLayout view = new LinearLayout(activity); view.setOrientation(LinearLayout.VERTICAL); view.setBackgroundColor(activity.getColor(R.color.signal_background)); return view; }
 
-    protected TextView label(String text, int sp, int color) { TextView view = new TextView(activity); view.setText(text); view.setTextSize(sp); view.setTextColor(color); view.setGravity(Gravity.CENTER_VERTICAL); return view; }
+    protected TextView label(String text, int sp, int color) { TextView view = new TextView(activity); view.setText(text); view.setTextSize(sp); view.setTextColor(color); view.setGravity(Gravity.CENTER_VERTICAL); view.setIncludeFontPadding(false); view.setLineSpacing(0, 1.12f); return view; }
 
-    protected EditText input(String hint, boolean password) { EditText view = new EditText(activity); view.setHint(hint); view.setTextColor(Color.WHITE); view.setHintTextColor(Color.rgb(130, 134, 145)); view.setSingleLine(true); view.setBackground(round(Color.rgb(25, 28, 35), 10)); view.setPadding(dp(14), 0, dp(14), 0); if (password) view.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD); return view; }
+    protected EditText input(String hint, boolean password) { EditText view = new EditText(activity); view.setHint(hint); view.setTextColor(activity.getColor(R.color.signal_text)); view.setHintTextColor(activity.getColor(R.color.signal_muted)); view.setSingleLine(true); view.setBackground(round(activity.getColor(R.color.signal_surface), 10)); view.setPadding(dp(14), dp(12), dp(14), dp(12)); view.setMinHeight(dp(52)); view.setTextSize(15); if (password) view.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD); return view; }
 
-    protected Button button(String text) { Button view = new Button(activity); view.setText(text); view.setTextColor(Color.WHITE); view.setAllCaps(false); view.setBackground(round(Color.rgb(255, 77, 115), 12)); return view; }
+    protected Button button(String text) { Button view = new Button(activity); view.setText(text); view.setTextColor(activity.getColor(R.color.signal_on_accent)); view.setAllCaps(false); view.setBackground(pressSurface(activity.getColor(R.color.signal_accent), 14)); view.setMinHeight(dp(48)); view.setPadding(dp(18), dp(10), dp(18), dp(10)); view.setTextSize(15); view.setTypeface(null, android.graphics.Typeface.BOLD); return view; }
 
-    protected Button smallButton(String text) { Button view = new Button(activity); view.setText(text); view.setTextColor(Color.WHITE); view.setTextSize(12); view.setAllCaps(false); view.setMinWidth(0); view.setMinimumWidth(0); view.setPadding(dp(10), 0, dp(10), 0); view.setBackground(round(Color.rgb(41, 45, 56), 10)); return view; }
+    protected Button smallButton(String text) { Button view = new Button(activity); view.setText(text); view.setTextColor(activity.getColor(R.color.signal_text)); view.setTextSize(12); view.setAllCaps(false); view.setMinWidth(0); view.setMinimumWidth(0); view.setPadding(dp(12), dp(8), dp(12), dp(8)); view.setMinHeight(dp(48)); view.setBackground(pressSurface(activity.getColor(R.color.signal_raised), 12)); return view; }
 
-    protected Button headerButton(String text, String description) { Button view = smallButton(text); view.setTextSize(21); view.setContentDescription(description); view.setPadding(0, 0, 0, 0); view.setBackground(round(Color.TRANSPARENT, 22)); return view; }
+    protected Button headerButton(String text, String description) { Button view = smallButton(text); view.setTextSize(21); view.setMinWidth(dp(48)); view.setMinHeight(dp(48)); view.setContentDescription(description); view.setPadding(0, 0, 0, 0); view.setBackground(round(Color.TRANSPARENT, 22)); return view; }
 
-    protected Button menuRow(String text) { Button view = smallButton(text); view.setGravity(Gravity.START | Gravity.CENTER_VERTICAL); view.setTextSize(15); view.setPadding(dp(18), 0, dp(14), 0); view.setBackground(round(Color.rgb(25, 28, 35), 14)); return view; }
+    protected Button menuRow(String text) { Button view = smallButton(text); view.setGravity(Gravity.START | Gravity.CENTER_VERTICAL); view.setTextSize(15); view.setPadding(dp(18), dp(12), dp(14), dp(12)); view.setMinHeight(dp(56)); view.setBackground(pressSurface(activity.getColor(R.color.signal_surface), 14)); return view; }
 
     protected View navItem(int drawable, String text) {
         LinearLayout item = new LinearLayout(activity); item.setOrientation(LinearLayout.VERTICAL); item.setGravity(Gravity.CENTER); item.setBackground(round(Color.TRANSPARENT, 14));
-        ImageView icon = new ImageView(activity); icon.setImageResource(drawable); icon.setColorFilter(Color.WHITE); item.addView(icon, new LinearLayout.LayoutParams(dp(25), dp(25)));
-        TextView caption = label(text, 10, Color.WHITE); caption.setGravity(Gravity.CENTER); caption.setSingleLine(true); item.addView(caption, new LinearLayout.LayoutParams(-1, dp(23)));
+        ImageView icon = new ImageView(activity);
+        icon.setImageResource(drawable);
+        icon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        icon.setPadding(dp(7), dp(4), dp(7), dp(4));
+        item.addView(icon, new LinearLayout.LayoutParams(dp(46), dp(32)));
+        TextView caption = label(text, 11, activity.getColor(R.color.signal_text)); caption.setGravity(Gravity.CENTER); caption.setSingleLine(true); caption.setEllipsize(android.text.TextUtils.TruncateAt.END); item.addView(caption, new LinearLayout.LayoutParams(-1, -2)); item.setMinimumHeight(dp(64)); item.setFocusable(true); item.setContentDescription(text); icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO); caption.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         return item;
     }
 
     protected void setNavActive(View view, boolean active) {
+        view.setSelected(active);
         view.setAlpha(1f);
-        view.setBackground(round(active ? Color.rgb(57, 31, 43) : Color.TRANSPARENT, 14));
         if (view instanceof LinearLayout) {
             LinearLayout item=(LinearLayout)view;
-            int color=active?Color.rgb(255,77,115):Color.rgb(145,149,160);
-            if(item.getChildCount()>0&&item.getChildAt(0) instanceof ImageView)((ImageView)item.getChildAt(0)).setColorFilter(color);
-            if(item.getChildCount()>1&&item.getChildAt(1) instanceof TextView){TextView caption=(TextView)item.getChildAt(1);caption.setTextColor(active?Color.WHITE:Color.rgb(145,149,160));caption.setTypeface(null,active?android.graphics.Typeface.BOLD:android.graphics.Typeface.NORMAL);}
+            int color = activity.getColor(active ? R.color.signal_accent : R.color.signal_muted);
+            if (item.getChildCount() > 0 && item.getChildAt(0) instanceof ImageView icon) {
+                icon.setColorFilter(color);
+                icon.setBackground(round(active ? activity.getColor(R.color.signal_selected) : Color.TRANSPARENT, 16));
+            }
+            if(item.getChildCount()>1&&item.getChildAt(1) instanceof TextView){TextView caption=(TextView)item.getChildAt(1);caption.setTextColor(activity.getColor(active ? R.color.signal_text : R.color.signal_muted));caption.setTypeface(null,active?android.graphics.Typeface.BOLD:android.graphics.Typeface.NORMAL);}
         }
     }
 
-    protected TextView sectionTitle(String text){TextView value=label(text,12,Color.rgb(145,149,160));value.setPadding(dp(4),dp(14),0,dp(8));return value;}
+    protected TextView sectionTitle(String text){TextView value=label(text,12,activity.getColor(R.color.signal_muted));value.setPadding(dp(4),dp(14),0,dp(8));return value;}
 
     protected ImageButton iconButton(int drawable, String description, int backgroundColor) {
         ImageButton view = new ImageButton(activity);
         view.setImageResource(drawable);
         view.setContentDescription(description);
-        view.setColorFilter(Color.WHITE);
+        view.setColorFilter(activity.getColor(R.color.signal_text));
         view.setScaleType(ImageView.ScaleType.CENTER);
         view.setPadding(dp(11), dp(11), dp(11), dp(11));
         view.setBackground(backgroundColor == Color.TRANSPARENT ? round(Color.TRANSPARENT, 28) : round(backgroundColor, 38));
-        view.setElevation(backgroundColor == Color.TRANSPARENT ? 0 : dp(5));
+        view.setMinimumWidth(dp(48)); view.setMinimumHeight(dp(48)); view.setElevation(0);
         return view;
+    }
+
+    protected android.graphics.drawable.Drawable pressSurface(int color, int radiusDp) {
+        return new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(activity.getColor(R.color.signal_selected)),
+                round(color, radiusDp), null);
     }
 
     protected GradientDrawable round(int color, int radiusDp) { GradientDrawable value = new GradientDrawable(); value.setColor(color); value.setCornerRadius(dp(radiusDp)); return value; }

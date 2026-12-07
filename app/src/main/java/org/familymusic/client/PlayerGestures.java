@@ -11,18 +11,22 @@ final class PlayerGestures {
         final float[] start = new float[2];
         final boolean[] dragging = {false};
         final boolean[] horizontalDrag = {false};
+        final boolean[] handedToScroll = {false};
         final int touchSlop = dp(10);
         card.setClickable(true);
         card.setOnTouchListener((view, event) -> {
             if (event.getPointerCount() > 1) return false;
+            if (handedToScroll[0] && event.getActionMasked() != MotionEvent.ACTION_DOWN) return false;
             float dx = event.getRawX() - start[0];
             float dy = event.getRawY() - start[1];
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
+                    if (view.getParent() != null) view.getParent().requestDisallowInterceptTouchEvent(true);
                     start[0] = event.getRawX();
                     start[1] = event.getRawY();
                     dragging[0] = false;
                     horizontalDrag[0] = false;
+                    handedToScroll[0] = false;
                     view.animate().cancel();
                     playerScreen.animate().cancel();
                     return true;
@@ -30,6 +34,17 @@ final class PlayerGestures {
                     if (!dragging[0] && Math.hypot(dx, dy) >= touchSlop) {
                         dragging[0] = true;
                         horizontalDrag[0] = Math.abs(dx) > Math.abs(dy) * 1.15f;
+                        android.widget.ScrollView scroll = enclosingScroll(view);
+                        if (!horizontalDrag[0] && scroll != null && (dy < 0 || scroll.getScrollY() > 0)) {
+                            // The full player can be taller than a short window. Let its
+                            // ScrollView own vertical scrolling; dismiss only downward at top.
+                            handedToScroll[0] = true;
+                            dragging[0] = false;
+                            restore(view, 0);
+                            restore(playerScreen, 0);
+                            view.getParent().requestDisallowInterceptTouchEvent(false);
+                            return false;
+                        }
                     }
                     if (!dragging[0]) return true;
                     float distance = horizontalDrag[0] ? Math.abs(dx) : Math.max(0, dy);
@@ -54,6 +69,7 @@ final class PlayerGestures {
                     return true;
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
+                    if (view.getParent() != null) view.getParent().requestDisallowInterceptTouchEvent(false);
                     if (!dragging[0] || event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
                         restore(view);
                         restore(playerScreen);
@@ -86,6 +102,15 @@ final class PlayerGestures {
                     return true;
             }
         });
+    }
+
+    private android.widget.ScrollView enclosingScroll(View view) {
+        android.view.ViewParent parent = view.getParent();
+        while (parent != null) {
+            if (parent instanceof android.widget.ScrollView scroll) return scroll;
+            parent = parent.getParent();
+        }
+        return null;
     }
 
     private void restore(View view) {

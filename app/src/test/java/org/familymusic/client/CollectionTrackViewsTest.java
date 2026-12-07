@@ -54,29 +54,29 @@ public class CollectionTrackViewsTest {
     @Test public void albumRetainsDiscAndTrackNumbersWithoutFeaturedSections() throws Exception {
         LinearLayout list = target();
         append(list, List.of(track("a", "primary", 1, 7), track("b", "featured", 1, 8), track("c", "primary", 2, 1)), true);
-        assertEquals(List.of("ТРЕКИ", "ДИСК 1", "ДИСК 2"), headings(list));
+        assertEquals(List.of("Треки", "ДИСК 1", "ДИСК 2"), headings(list));
         assertEquals("7", ((TextView)((ViewGroup)list.getChildAt(2)).getChildAt(0)).getText().toString());
         assertEquals("1", ((TextView)((ViewGroup)list.getChildAt(5)).getChildAt(0)).getText().toString());
     }
 
     @Test public void singleDiscAndMissingTrackNumberUseOnlyPositionFallback() throws Exception {
         LinearLayout list = target();append(list, List.of(track("a", "primary", 0, 0), track("b", "primary", 1, 0)), true);
-        assertEquals(List.of("ТРЕКИ"), headings(list));
+        assertEquals(List.of("Треки"), headings(list));
         assertEquals("2", ((TextView)((ViewGroup)list.getChildAt(2)).getChildAt(0)).getText().toString());
     }
 
     @Test public void artistRowsHaveOneFeaturedBoundaryAndGlobalPositions() throws Exception {
         LinearLayout list = target();
         append(list, List.of(track("a", "primary", 2, 99), track("b", "featured", 2, 8), track("c", "featured", 3, 2)), false);
-        assertEquals(List.of("ПОПУЛЯРНЫЕ ТРЕКИ", "С УЧАСТИЕМ ИСПОЛНИТЕЛЯ"), headings(list));
+        assertEquals(List.of("Популярные треки", "С участием исполнителя"), headings(list));
         assertEquals("2", ((TextView)((ViewGroup)list.getChildAt(3)).getChildAt(0)).getText().toString());
     }
 
     @Test public void featuredOnlyAndEmptyArtistDoNotDuplicateHeading() throws Exception {
         LinearLayout list = target();append(list, List.of(track("a", "featured", 1, 1)), false);
-        assertEquals(List.of("С УЧАСТИЕМ ИСПОЛНИТЕЛЯ"), headings(list));
+        assertEquals(List.of("С участием исполнителя"), headings(list));
         LinearLayout empty = target();append(empty, List.of(), false);
-        assertEquals(List.of("С УЧАСТИЕМ ИСПОЛНИТЕЛЯ"), headings(empty));
+        assertEquals(List.of("С участием исполнителя"), headings(empty));
     }
 
     @Test public void rowKeepsWeightsLabelsAndOriginalSelectedTrack() throws Exception {
@@ -86,8 +86,8 @@ public class CollectionTrackViewsTest {
         ViewGroup row = (ViewGroup)list.getChildAt(2);float density = list.getResources().getDisplayMetrics().density;
         assertTrue(texts(row).contains("Fixture artist · 2020"));
         assertEquals(1f, ((LinearLayout.LayoutParams)row.getChildAt(1).getLayoutParams()).weight, 0);
-        assertEquals(Math.round(44*density), row.getChildAt(2).getLayoutParams().width);
-        assertEquals(Math.round(44*density), row.getChildAt(3).getLayoutParams().width);
+        assertEquals(Math.round(48*density), row.getChildAt(2).getLayoutParams().width);
+        assertEquals(Math.round(48*density), row.getChildAt(3).getLayoutParams().width);
         assertSame(b, row.getChildAt(2).getTag());row.performClick();
         assertSame(b, selected.get(0));assertEquals(List.of(1), indices);
     }

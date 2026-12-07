@@ -38,7 +38,7 @@ public class CatalogCardViewsTest {
         int[] opens = {0};LinearLayout card = (LinearLayout)cards().album(item, () -> opens[0]++);
         assertEquals(List.of("Альбом", "Артист · 21 трек · 2020"), texts(card));
         assertEquals(List.of("/album-cover"), loaded);
-        assertEquals(dp(68), card.getChildAt(0).getLayoutParams().width);
+        assertEquals(dp(56), card.getChildAt(0).getLayoutParams().width);
         assertEquals(1f, ((LinearLayout.LayoutParams)card.getChildAt(1).getLayoutParams()).weight, 0);
         card.performClick();assertEquals(1, opens[0]);
     }
@@ -53,7 +53,7 @@ public class CatalogCardViewsTest {
     }
 
     @Test public void missingArtworkKeepsPlaceholderWithoutAnImageRequest() throws Exception {
-        LinearLayout card = (LinearLayout)cards().album(new JSONObject().put("name", "No artwork"), () -> {});
+        LinearLayout card = (LinearLayout)cards().album(new JSONObject().put("name", "No artwork").put("image_url", JSONObject.NULL).put("cover_track_id", JSONObject.NULL), () -> {});
         assertTrue(loaded.isEmpty());
         assertEquals(R.drawable.ic_music_note, Shadows.shadowOf(((ImageView)card.getChildAt(0)).getDrawable()).getCreatedFromResId());
     }
@@ -80,8 +80,20 @@ public class CatalogCardViewsTest {
     @Test public void compactRowKeepsLegacyTextAndCallback() throws Exception {
         JSONObject item = new JSONObject().put("name", "Album").put("artist", "Artist").put("track_count", 2);
         int[] opens = {0};View album = cards().compact(item, true, () -> opens[0]++);
-        assertEquals(List.of("Album", "Artist · 2 треков"), texts(album));
-        assertEquals(List.of("Album", "2 треков"), texts(cards().compact(item, false, () -> {})));
+        assertEquals(List.of("Album", "Artist · 2 трека"), texts(album));
+        assertEquals(List.of("Album", "2 трека"), texts(cards().compact(item, false, () -> {})));
         album.performClick();assertEquals(1, opens[0]);
+    }
+
+    @Test
+    @Config(qualifiers = "xxhdpi")
+    public void artistAlbumCardKeepsWrapContentOnDenseScreens() throws Exception {
+        ViewGroup card = (ViewGroup) cards().artistAlbum(new JSONObject()
+                .put("name", "Длинное название альбома с дополнительным описанием")
+                .put("year", 2026).put("track_count", 24), () -> {});
+        // Negative layout constants must not be multiplied by display density.
+        assertEquals(ViewGroup.LayoutParams.WRAP_CONTENT, card.getChildAt(1).getLayoutParams().height);
+        assertEquals(ViewGroup.LayoutParams.WRAP_CONTENT, card.getChildAt(2).getLayoutParams().height);
+        assertEquals(2, ((TextView) card.getChildAt(1)).getMaxLines());
     }
 }

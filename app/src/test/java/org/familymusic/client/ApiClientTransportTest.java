@@ -107,6 +107,15 @@ public class ApiClientTransportTest {
         assertFalse(opened.get(0).getInstanceFollowRedirects()); assertTrue(opened.get(0).disconnected);
     }
 
+    @Test public void loginDoesNotSendOldCookieAndRequiresNewSession() {
+        Result result = new Result();
+        api.post("/login", new JSONObject(), result);
+        executor.runNext();
+        assertNull(opened.get(0).getRequestProperty("Cookie"));
+        assertFalse(result.success);
+        assertEquals(1, result.calls);
+    }
+
     @Test public void rejectedLoginCannotInstallResponseCookie() {
         status = 401; responseCookie = "music_session=rejected";
         Result result = new Result(); api.post("/login", new JSONObject(), result); executor.runNext();

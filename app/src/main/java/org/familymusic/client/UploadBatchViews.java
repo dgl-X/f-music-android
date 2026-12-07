@@ -2,7 +2,6 @@ package org.familymusic.client;
 
 import android.content.Context;
 import android.content.SharedPreferences;
-import android.graphics.Color;
 import android.net.Uri;
 import android.view.Gravity;
 import android.widget.Button;
@@ -52,12 +51,13 @@ final class UploadBatchViews {
             String name = active ? state.getString("name", "Файл " + (i + 1)) : uri.getLastPathSegment();
             if (name == null || name.isEmpty()) name = "Файл " + (i + 1);
             LinearLayout row = new LinearLayout(context); row.setGravity(Gravity.CENTER_VERTICAL);
-            TextView title = label((active ? "Текущий · " : "") + name, 14, Color.WHITE);
+            TextView title = label((active ? "Текущий · " : "") + name, 14, context.getColor(R.color.signal_text));
             title.setMaxLines(2); title.setEllipsize(android.text.TextUtils.TruncateAt.END);
             Button remove = buttons.apply(active && status.equals("failed") ? "Пропустить" : "Отменить");
             remove.setOnClickListener(view -> actions.remove(uri));
-            row.addView(title, new LinearLayout.LayoutParams(0, dp(64), 1));
-            row.addView(remove, new LinearLayout.LayoutParams(dp(116), dp(48))); content.addView(row);
+            title.setMinHeight(dp(64));
+            row.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+            remove.setMinHeight(dp(48)); row.addView(remove, new LinearLayout.LayoutParams(dp(116), -2)); content.addView(row);
         }
         if (pages > 1) {
             LinearLayout navigation = new LinearLayout(context);
@@ -65,7 +65,7 @@ final class UploadBatchViews {
             Button next = buttons.apply("›"); next.setEnabled(page[0] + 1 < pages);
             previous.setOnClickListener(v -> { page[0]--; render.run(); });
             next.setOnClickListener(v -> { page[0]++; render.run(); });
-            navigation.addView(previous); navigation.addView(label(" " + (page[0] + 1) + " / " + pages + " ", 14, Color.WHITE)); navigation.addView(next);
+            navigation.addView(previous); navigation.addView(label(" " + (page[0] + 1) + " / " + pages + " ", 14, context.getColor(R.color.signal_text))); navigation.addView(next);
             content.addView(navigation);
         }
     }

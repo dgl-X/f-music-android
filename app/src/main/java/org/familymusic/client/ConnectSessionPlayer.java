@@ -23,6 +23,7 @@ final class ConnectSessionPlayer extends ForwardingPlayer {
         void previous();
     }
     private final Remote connect;
+    private final WavePlayback wave;
     private final Player localPlayer;
     private final Set<Player.Listener> listeners=new LinkedHashSet<>();
     private final java.util.Map<Player.Listener,Player.Listener> bridges=new java.util.HashMap<>();
@@ -34,7 +35,10 @@ final class ConnectSessionPlayer extends ForwardingPlayer {
     private MediaItem previouslyShown;
 
     ConnectSessionPlayer(Player player,Remote connect){
-        super(player);this.connect=connect;this.localPlayer=player;
+        this(player, connect, null);
+    }
+    ConnectSessionPlayer(Player player, Remote connect, WavePlayback wave){
+        super(player);this.connect=connect;this.localPlayer=player;this.wave=wave;
         connect.sessionStateListener(this::stateChanged);
         refreshTimeline();previouslyRemote=remoteActive();previouslyShown=getCurrentMediaItem();
     }
@@ -55,6 +59,11 @@ final class ConnectSessionPlayer extends ForwardingPlayer {
         }
     }
     private void route(String action,JSONObject payload,Runnable local){
+        if (wave != null && wave.active() && connect.systemDestination() == ConnectCommandRouter.Destination.LOCAL) {
+            if (action.equals("next")) { wave.next(); return; }
+            if (action.equals("previous")) { wave.previous(); return; }
+            if (action.equals("set_shuffle") || action.equals("set_repeat")) return;
+        }
         ConnectCommandRouter.dispatch(connect.systemDestination(),action,local,command->connect.systemCommand(command,payload));
     }
     private void seek(String action,long position,Runnable local){
@@ -78,6 +87,11 @@ final class ConnectSessionPlayer extends ForwardingPlayer {
             }
             super.setShuffleModeEnabled(enabled);
         });
+    }
+    @Override public void setRepeatMode(int mode) {
+        JSONObject payload = new JSONObject();
+        try { payload.put("mode", mode == REPEAT_MODE_ONE ? "one" : mode == REPEAT_MODE_ALL ? "all" : "off"); } catch (Exception ignored) {}
+        route("set_repeat", payload, () -> super.setRepeatMode(mode));
     }
     @Override public void play(){route("play",new JSONObject(),()->super.play());}
     @Override public void pause(){route("pause",new JSONObject(),()->super.pause());}
@@ -123,7 +137,13 @@ final class ConnectSessionPlayer extends ForwardingPlayer {
     @Override public boolean isCurrentMediaItemSeekable(){return remoteActive()?getCurrentMediaItem()!=null:super.isCurrentMediaItemSeekable();}
     @Override public boolean isCurrentWindowSeekable(){return isCurrentMediaItemSeekable();}
     @Override public Player.Commands getAvailableCommands(){
-        if(!remoteActive())return super.getAvailableCommands();
+        if (!remoteActive()) {
+            if (wave != null && wave.active()) return super.getAvailableCommands().buildUpon()
+                    .add(Player.COMMAND_SEEK_TO_NEXT).add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                    .add(Player.COMMAND_SEEK_TO_PREVIOUS).add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                    .remove(Player.COMMAND_SET_SHUFFLE_MODE).remove(Player.COMMAND_SET_REPEAT_MODE).build();
+            return super.getAvailableCommands();
+        }
         return new Player.Commands.Builder().add(Player.COMMAND_PLAY_PAUSE).add(Player.COMMAND_STOP)
             .add(Player.COMMAND_GET_TIMELINE).add(Player.COMMAND_GET_CURRENT_MEDIA_ITEM).add(Player.COMMAND_GET_METADATA)
             .add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM).add(Player.COMMAND_SEEK_BACK).add(Player.COMMAND_SEEK_FORWARD)

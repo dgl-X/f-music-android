@@ -1,7 +1,6 @@
 package org.familymusic.client;
 
 import android.app.Activity;
-import android.graphics.Color;
 import android.net.Uri;
 import android.net.http.SslError;
 import android.webkit.CookieManager;
@@ -26,7 +25,7 @@ final class SettingsWebPortal implements AutoCloseable {
     private boolean closed;
     SettingsWebPortal(ServerSettingsActivity activity,String origin,String cookie,String path,TextView error){
         this.activity=activity;this.origin=origin;this.cookie=cookie;this.path=path;this.error=error;
-        web=new WebView(activity);web.setBackgroundColor(Color.rgb(14,16,20));
+        web=new WebView(activity);web.setBackgroundColor(activity.getColor(R.color.signal_background));
         web.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
         WebSettings settings=web.getSettings();settings.setJavaScriptEnabled(true);settings.setDomStorageEnabled(true);
         settings.setAllowFileAccess(false);settings.setAllowContentAccess(false);settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);

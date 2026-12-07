@@ -150,6 +150,7 @@ final class ConnectSection extends MusicUi {
                     if (device == null) continue;
                     JSONObject caps = device.optJSONObject("capabilities");
                     if (!device.optBoolean("online") || caps != null && !caps.optBoolean("playback_ready", true)) continue;
+                    if (PlaybackService.waveActive() && (caps == null || !caps.optBoolean("wave_v1"))) continue;
                     String id = device.optString("id");
                     String suffix = id.equals(manager.deviceId()) ? " · это устройство"
                             : id.equals(connectState == null ? "" : connectState.optString("active_device_id")) ? " · играет" : "";

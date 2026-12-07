@@ -1,7 +1,6 @@
 package org.familymusic.client;
 
 import android.app.AlertDialog;
-import android.graphics.Color;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -65,5 +64,5 @@ final class ReportsSettingsScreen {
         if(eventPage>0)host.action("‹ Предыдущие события",()->detail(report,eventPage-1));
         if((eventPage+1)*50<count)host.action("Следующие события ›",()->detail(report,eventPage+1));
     }
-    private void label(String value){TextView text=new TextView(host);text.setTextColor(Color.WHITE);text.setTextSize(14);text.setText(value);text.setTextIsSelectable(true);text.setPadding(0,12,0,12);content.addView(text);}
+    private void label(String value){TextView text=new TextView(host);text.setTextColor(host.getColor(R.color.signal_text));text.setTextSize(14);text.setText(value);text.setTextIsSelectable(true);text.setPadding(0,12,0,12);content.addView(text);}
 }

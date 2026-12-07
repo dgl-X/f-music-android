@@ -55,7 +55,7 @@ public class MainActivityListsTest {
         var method=MainActivity.class.getDeclaredMethod(name);method.setAccessible(true);method.invoke(activity);
     }
     private static EditText search(View view){
-        if(view instanceof EditText edit&&String.valueOf(edit.getHint()).startsWith("Поиск по трекам"))return edit;
+        if(view instanceof EditText edit&&"Поиск музыки".equals(String.valueOf(edit.getContentDescription())))return edit;
         if(view instanceof ViewGroup group)for(int index=0;index<group.getChildCount();index++){EditText edit=search(group.getChildAt(index));if(edit!=null)return edit;}
         return null;
     }
@@ -129,7 +129,7 @@ public class MainActivityListsTest {
         try(Screen screen=new Screen()){
             EditText edit=search(screen.activity.getWindow().getDecorView());
             edit.setText("old-query");
-            ((View)field(screen.activity,"allButton")).performClick();
+            ((LibrarySection)field(screen.activity,"librarySection")).selectLibraryTab("all");
             assertEquals("",edit.getText().toString());
             assertEquals("",field(screen.activity,"searchQuery"));
             // The cancelled initial request and the current tab request are queued.
@@ -145,7 +145,7 @@ public class MainActivityListsTest {
         try(Screen screen=new Screen()){
             EditText edit=search(screen.activity.getWindow().getDecorView());
             edit.setText("keep-query");
-            ((View)field(screen.activity,"likedButton")).performClick();
+            ((LibrarySection)field(screen.activity,"librarySection")).selectLibraryTab("liked");
             assertEquals("keep-query",edit.getText().toString());
             screen.queue.runNext();screen.queue.runNext();screen.pump();
             Shadows.shadowOf(Looper.getMainLooper()).idleFor(500,TimeUnit.MILLISECONDS);
@@ -925,4 +925,120 @@ public class MainActivityListsTest {
         public java.io.OutputStream getOutputStream(){return new java.io.ByteArrayOutputStream();}
         public void connect(){}public void disconnect(){}public boolean usingProxy(){return false;}
     }
+    @Test public void waveTabCancelsTheListAndHistoryReturnsToNormalNavigation() throws Exception {
+        try (Screen screen = new Screen()) {
+            screen.queue.runNext(); screen.pump(); screen.opened.clear();
+            View wave = (View) field(screen.activity, "listenButton");
+            wave.performClick(); screen.pump();
+            screen.queue.runNext(); screen.queue.runNext(); screen.pump(); // Home shelves, never a playback queue.
+            ((View) findText(screen.activity.getWindow().getDecorView(), "Моя волна").getParent().getParent()).performClick();
+            screen.pump(); assertTrue(screen.queue.pending.isEmpty());
+            screen.opened.clear();
+            assertTrue((boolean) field(screen.activity, "waveMode"));
+            assertEquals(View.GONE, ((View) field(screen.activity, "trackList")).getVisibility());
+            assertEquals(View.VISIBLE, ((View) field(screen.activity, "waveContent")).getVisibility());
+            assertTrue(screen.opened.isEmpty());
+            LibrarySection library = (LibrarySection) field(screen.activity, "librarySection");
+            library.selectLibraryTab("history"); screen.queue.runNext(); screen.pump();
+            assertFalse(library.waveMode); assertTrue(library.historyMode);
+            assertEquals(View.VISIBLE, library.trackList.getVisibility());
+            assertEquals(View.GONE, library.waveContent.getVisibility());
+            assertTrue(screen.opened.stream().anyMatch(url -> url.contains("/history")));
+            library.selectLibraryTab("downloaded");
+            assertFalse(library.waveMode); assertTrue(library.downloadedOnly);
+        }
+    }
+
+    @Test public void waveCanOpenAtStartupWithoutStartingMusicOrFetchingAFullQueue() throws Exception {
+        Context context = RuntimeEnvironment.getApplication();
+        new AppSettings(context).putString("start_tab", "wave");
+        try (Screen screen = new Screen()) {
+            assertTrue((boolean) field(screen.activity, "waveMode"));
+            screen.pump(); assertTrue(screen.queue.pending.isEmpty());
+            assertTrue(screen.opened.isEmpty());
+            assertEquals(View.VISIBLE, ((View) field(screen.activity, "waveContent")).getVisibility());
+        }
+    }
+    @Test public void cachedStartupHonorsWaveAndLateVerificationKeepsManualNavigation() throws Exception {
+        try (Screen screen = new Screen()) {
+            LibrarySection library = (LibrarySection) field(screen.activity, "librarySection");
+            new AppSettings(screen.activity).putString("start_tab", "wave");
+            library.initialTabApplied = false; library.downloadedOnly = true;
+            library.showLibrary();
+            assertTrue(library.waveMode); assertTrue(library.initialTabApplied);
+            library.selectLibraryTab("history");
+            library.finishStartupVerification();
+            assertTrue(library.historyMode); assertFalse(library.waveMode);
+        }
+    }
+
+    @Test public void successfulCachedStartupAppliesTheConfiguredSection() throws Exception {
+        try (Screen screen = new Screen()) {
+            LibrarySection library = (LibrarySection) field(screen.activity, "librarySection");
+            new AppSettings(screen.activity).putString("start_tab", "all");
+            library.initialTabApplied = false; library.downloadedOnly = true;
+            library.showLibrary();
+            assertTrue(library.downloadedOnly);
+            library.finishStartupVerification();
+            assertFalse(library.downloadedOnly); assertFalse(library.likedOnly);
+            assertEquals("Все треки", library.pageTitle.getText().toString());
+        }
+    }
+    @Test public void homeStartupLoadsShelvesWithoutStartingPlaybackOrFullQueue() throws Exception {
+        new AppSettings(RuntimeEnvironment.getApplication()).putString("start_tab", "listen");
+        try (Screen screen = new Screen()) {
+            screen.queue.runNext(); screen.queue.runNext(); screen.pump();
+            assertNotNull(findText(screen.activity.getWindow().getDecorView(), "Открытия"));
+            assertNotNull(findText(screen.activity.getWindow().getDecorView(), "Недавно слушали"));
+            assertEquals(2, screen.opened.size());
+            assertTrue(screen.opened.stream().noneMatch(url -> url.contains("queue=1") || url.contains("discovery-wave")));
+        }
+    }
+    @Test public void actualLibrarySearchGrowsForReadableTextWithoutClipping() throws Exception {
+        try (Screen fixture = new Screen()) {
+            EditText field = search(fixture.activity.getWindow().getDecorView());
+            assertNotNull(field);
+            field.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 24);
+            field.setText("Поиск музыки");
+            View root = fixture.activity.getWindow().getDecorView();
+            root.measure(View.MeasureSpec.makeMeasureSpec(320, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(640, View.MeasureSpec.EXACTLY));
+            root.layout(0, 0, 320, 640);
+            assertTrue(field.getHeight() >= field.getLayout().getHeight()
+                    + field.getCompoundPaddingTop() + field.getCompoundPaddingBottom());
+        }
+    }
+
+    @Test @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    public void actualExternalSearchFieldsStayReadableAndRenderInAudit() throws Exception {
+        try (Screen fixture = new Screen()) {
+            android.content.res.Configuration config = new android.content.res.Configuration(fixture.activity.getResources().getConfiguration());
+            config.fontScale=1.5f;
+            fixture.activity.getResources().updateConfiguration(config,fixture.activity.getResources().getDisplayMetrics());
+            java.lang.reflect.Method open=LibrarySection.class.getDeclaredMethod("showExternalSearch");open.setAccessible(true);
+            open.invoke(fixture.activity.librarySection());
+            android.app.Dialog dialog=org.robolectric.shadows.ShadowDialog.getLatestDialog();assertNotNull(dialog);
+            View root=dialog.getWindow().getDecorView();
+            root.measure(View.MeasureSpec.makeMeasureSpec(320,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(640,View.MeasureSpec.EXACTLY));
+            root.layout(0,0,320,640);
+            EditText query=findExternalSearch(root);assertNotNull(query);
+            query.setText("Ночной маршрут");root.measure(View.MeasureSpec.makeMeasureSpec(320,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(640,View.MeasureSpec.EXACTLY));root.layout(0,0,320,640);
+            assertTrue(query.getHeight()>=query.getLayout().getHeight()+query.getCompoundPaddingTop()+query.getCompoundPaddingBottom());
+            String output=System.getenv("FM_UI_AUDIT_DIR");
+            if(output!=null&&!output.isBlank()){
+                java.io.File file=new java.io.File(output,"actual-external-search-320-font150.png");file.getParentFile().mkdirs();
+                android.graphics.Bitmap bitmap=android.graphics.Bitmap.createBitmap(320,640,android.graphics.Bitmap.Config.ARGB_8888);
+                root.draw(new android.graphics.Canvas(bitmap));
+                try(java.io.FileOutputStream stream=new java.io.FileOutputStream(file)){assertTrue(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,stream));}
+                bitmap.recycle();
+            }
+            dialog.dismiss();
+        }
+    }
+    private static EditText findExternalSearch(View view){
+        if(view instanceof EditText edit&&"Поиск во внешних источниках".equals(String.valueOf(edit.getContentDescription())))return edit;
+        if(view instanceof ViewGroup group)for(int i=0;i<group.getChildCount();i++){EditText found=findExternalSearch(group.getChildAt(i));if(found!=null)return found;}
+        return null;
+    }
+
 }

@@ -53,7 +53,7 @@ public class SettingsScreenTest {
     @Test public void navigationClosesOwnDialogAndCancelsReadBeforeDispatch() {
         try (Screen fixture = new Screen()) {
             Dialog dialog = fixture.show();
-            View row = (View) find(dialog.getWindow().getDecorView(), "По Wi‑Fi").getParent();
+            View row = (View) find(dialog.getWindow().getDecorView(), "По Wi‑Fi").getParent().getParent();
             row.performClick(); row.performClick();
             assertFalse(dialog.isShowing());
             assertTrue(fixture.requests.get(0).isCancelled());
@@ -104,7 +104,7 @@ public class SettingsScreenTest {
             dialog = fixture.show();
             fixture.callbacks.get(1).failure("offline"); fixture.pump();
             assertNotNull(find(dialog.getWindow().getDecorView(), "Администрирование доступно после проверки входа в сети."));
-            ((View) find(dialog.getWindow().getDecorView(), ServerSettingsCatalog.find("connect").title).getParent()).performClick();
+            ((View) find(dialog.getWindow().getDecorView(), ServerSettingsCatalog.find("connect").title).getParent().getParent()).performClick();
             assertEquals(List.of("connect"), fixture.serverSections);
             assertFalse(dialog.isShowing());
         }

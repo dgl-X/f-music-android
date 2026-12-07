@@ -2,7 +2,6 @@ package org.familymusic.client;
 
 import android.content.Context;
 import android.content.SharedPreferences;
-import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
 import android.widget.Button;
@@ -41,12 +40,11 @@ final class DownloadManagerViews {
         top.setGravity(Gravity.CENTER_VERTICAL);
         Button close = buttons.apply("‹");
         close.setTextSize(28);
-        TextView heading = label("Загрузки и офлайн", 21, Color.WHITE);
+        TextView heading = label("Загрузки и офлайн", 21, context.getColor(R.color.signal_text));
         heading.setTypeface(null, android.graphics.Typeface.BOLD);
         heading.setGravity(Gravity.CENTER);
-        top.addView(close, new LinearLayout.LayoutParams(dp(52), dp(52)));
-        top.addView(heading, new LinearLayout.LayoutParams(0, dp(52), 1));
-        top.addView(new android.view.View(context), new LinearLayout.LayoutParams(dp(52), dp(52)));
+        ScreenHeader.bind(top, close, heading, null);
+
         screen.addView(top);
         ScrollView scroll = new ScrollView(context);
         LinearLayout content = column();
@@ -70,16 +68,16 @@ final class DownloadManagerViews {
     }
 
     TextView sectionTitle(String text) {
-        TextView view = label(text, 12, Color.rgb(145,149,160));
+        TextView view = label(text, 12, context.getColor(R.color.signal_muted));
         view.setPadding(dp(4), dp(14), 0, dp(8));
         return view;
     }
 
     TextView note(String text) {
-        TextView view = label(text, 14, Color.rgb(180,184,194));
+        TextView view = label(text, 14, context.getColor(R.color.signal_muted));
         view.setPadding(dp(14), dp(14), dp(14), dp(14));
         GradientDrawable background = new GradientDrawable();
-        background.setColor(Color.rgb(25,28,35));
+        background.setColor(context.getColor(R.color.signal_surface));
         background.setCornerRadius(dp(12));
         view.setBackground(background);
         return view;
@@ -88,7 +86,7 @@ final class DownloadManagerViews {
     private LinearLayout column() {
         LinearLayout view = new LinearLayout(context);
         view.setOrientation(LinearLayout.VERTICAL);
-        view.setBackgroundColor(Color.rgb(14,16,20));
+        view.setBackgroundColor(context.getColor(R.color.signal_background));
         return view;
     }
 
@@ -105,16 +103,17 @@ final class DownloadManagerViews {
             row.setOrientation(LinearLayout.VERTICAL);
             row.setPadding(dp(14), dp(11), dp(14), dp(11));
             GradientDrawable background = new GradientDrawable();
-            background.setColor(Color.rgb(25,28,35));
+            background.setColor(context.getColor(R.color.signal_surface));
             background.setCornerRadius(dp(12));
             row.setBackground(background);
-            row.addView(label(track.artist + " — " + track.title, 14, Color.WHITE));
+            row.addView(label(track.artist + " — " + track.title, 14, context.getColor(R.color.signal_text)));
             String message = downloading ? "Скачано " + task.optInt("progress") + "%"
                     : state.equals("paused") ? "Приостановлено" : error.isEmpty() ? state : error;
-            row.addView(label(message, 12, Color.rgb(167,171,182)));
+            row.addView(label(message, 12, context.getColor(R.color.signal_muted)));
             Button button = buttons.apply(downloading ? "Пауза" : "Повторить");
             button.setOnClickListener(view -> action.accept(track, downloading));
-            row.addView(button, margin(-1, dp(42), 7, 0));
+            button.setMinHeight(dp(48));
+            row.addView(button, margin(-1, -2, 7, 0));
             content.addView(row, margin(-1, -2, 0, 8));
         }
     }
@@ -123,13 +122,16 @@ final class DownloadManagerViews {
         for (Track track : saved) {
             LinearLayout row = new LinearLayout(context);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            TextView name = label(track.artist + " — " + track.title, 14, Color.WHITE);
-            name.setSingleLine(true);
+            TextView name = label(track.artist + " — " + track.title, 14, context.getColor(R.color.signal_text));
+            name.setMaxLines(2);
             name.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            Button button = buttons.apply("Удалить");
+            Button button = buttons.apply("Убрать");
+            button.setContentDescription("Убрать с устройства: " + track.artist + " — " + track.title);
+            button.setMinHeight(dp(48));
             button.setOnClickListener(view -> remove.accept(track));
-            row.addView(name, new LinearLayout.LayoutParams(0, dp(52), 1));
-            row.addView(button, new LinearLayout.LayoutParams(dp(92), dp(42)));
+            name.setMinHeight(dp(56));
+            row.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
+            row.addView(button, new LinearLayout.LayoutParams(dp(92), -2));
             content.addView(row);
         }
     }

@@ -47,9 +47,9 @@ public class FullPlayerViewsTest {
         assertEquals(Color.TRANSPARENT, ((ColorDrawable) page.gestureCard.getBackground()).getColor());
         assertSame(page.gestureCard, page.fullCover.getParent());
         assertEquals(2, page.gestureCard.getChildCount());
-        assertSame(page.screen, page.gestureCard.getParent());
-        assertSame(page.screen, page.fullSeek.getParent());
-        assertSame(page.screen, page.fullTime.getParent());
+        assertSame(page.content, page.gestureCard.getParent());
+        assertSame(page.content, page.fullSeek.getParent());
+        assertSame(page.content, page.fullTime.getParent());
         assertTrue(page.fullCover.getClipToOutline());
     }
 
@@ -80,6 +80,25 @@ public class FullPlayerViewsTest {
         assertFalse(page.fullLike.hasOnClickListeners());
     }
 
+    @Test
+    @Config(qualifiers = "w320dp-h540dp-night-mdpi")
+    public void narrowNightPlayerKeepsTransportVisibleBelowMetadata() {
+        FullPlayerViews.Page page = page(false);
+        page.fullTitle.setText("Длинное название композиции на несколько строк");
+        int width = View.MeasureSpec.makeMeasureSpec(320, View.MeasureSpec.EXACTLY);
+        int height = View.MeasureSpec.makeMeasureSpec(540, View.MeasureSpec.EXACTLY);
+        page.screen.measure(width, height);
+        page.screen.layout(0, 0, 320, 540);
+
+        View controls = (View) page.fullPlayPause.getParent();
+        assertEquals(page.gestureCard.getBottom(), page.fullSeek.getTop());
+        assertEquals(context.getColor(R.color.signal_muted), page.fullSeek.getSecondaryProgressTintList().getDefaultColor());
+        assertTrue(controls.getTop() >= page.fullTime.getBottom());
+        assertTrue(controls.getBottom() <= page.screen.getHeight());
+        assertTrue(page.previous.getWidth() >= 48);
+        assertEquals(context.getColor(R.color.signal_background), ((ColorDrawable) page.screen.getBackground()).getColor());
+    }
+
     @Test public void eachOpeningGetsIndependentViewsAndArtworkFitsDisplay() {
         FullPlayerViews.Page first = page(false), second = page(false);
         first.fullTitle.setText("Трек");
@@ -91,4 +110,22 @@ public class FullPlayerViewsTest {
         assertTrue(size > 0);
         assertTrue(size <= context.getResources().getDisplayMetrics().widthPixels);
     }
+    @Test @Config(qualifiers="w320dp-h480dp-night-mdpi")
+    public void shortPlayerKeepsArtworkAndScrollableTransportAtLargeFont() {
+        android.content.res.Configuration config = new android.content.res.Configuration(context.getResources().getConfiguration());
+        config.fontScale = 1.5f;
+        context.getResources().updateConfiguration(config, context.getResources().getDisplayMetrics());
+        FullPlayerViews.Page page = page(true);
+        page.fullTitle.setText("Очень длинное название любимой песни для вечерних прогулок");
+        page.fullArtist.setText("Северный берег, Линии");
+        page.screen.measure(View.MeasureSpec.makeMeasureSpec(320, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(480, View.MeasureSpec.EXACTLY));
+        page.screen.layout(0, 0, 320, 480);
+        assertTrue(page.fullCover.getHeight() >= 120);
+        assertTrue(page.scroll.canScrollVertically(1));
+        assertTrue(page.fullPlayPause.getHeight() <= ((View) page.fullPlayPause.getParent()).getHeight());
+        assertTrue(page.close.getBottom() <= page.scroll.getTop());
+        assertTrue(page.fullArtist.getHeight() >= page.fullArtist.getLayout().getHeight());
+    }
+
 }

@@ -44,11 +44,11 @@ public class EditorViewsTest {
         assertSame(page.screen, page.title.getParent());
     }
 
-    @Test public void editorHeadersKeepSymmetricBackAndSpacerWidths() {
+    @Test public void editorHeadersGiveTitleSpaceWithoutAnEmptySpacer() {
         EditorViews.Playlist page = views().playlist("Новый плейлист", "");
         ViewGroup top = (ViewGroup) page.screen.getChildAt(0);
         assertSame(page.close, top.getChildAt(0));
-        assertEquals(top.getChildAt(0).getLayoutParams().width, top.getChildAt(2).getLayoutParams().width);
+        assertEquals(2, top.getChildCount());
         assertEquals(1f, ((LinearLayout.LayoutParams) top.getChildAt(1).getLayoutParams()).weight, 0f);
     }
 
@@ -78,4 +78,14 @@ public class EditorViewsTest {
         assertEquals("Исходное", track.title);
         assertNull(track.year);
     }
+    @Test @Config(qualifiers="xxhdpi")
+    public void playlistFieldUsesOneDensityConversionAndCanGrowWithFont() {
+        EditorViews.Playlist page = views().playlist("Новый плейлист", "");
+        float density = context.getResources().getDisplayMetrics().density;
+        LinearLayout.LayoutParams params = (LinearLayout.LayoutParams) page.title.getLayoutParams();
+        assertEquals(Math.round(20 * density), params.topMargin);
+        assertEquals(ViewGroup.LayoutParams.WRAP_CONTENT, params.height);
+        assertTrue(page.title.getMinHeight() >= Math.round(54 * density));
+    }
+
 }

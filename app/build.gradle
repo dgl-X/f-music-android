@@ -20,8 +20,8 @@ android {
         applicationId applicationIdentifier
         minSdk 26
         targetSdk 36
-        versionCode 175
-        versionName '1.0.75'
+        versionCode 193
+        versionName '1.0.93'
         buildConfigField 'String', 'SERVER_ORIGIN', '"' + serverOrigin + '"'
     }
 

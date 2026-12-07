@@ -22,6 +22,7 @@ final class ConnectPlayback implements ConnectManager.Listener,ConnectSessionPla
     private final Context context;
     private final ExoPlayer player;
     private final ApiClient api;
+    private WavePlayback wave;
     private final Handler handler=new Handler(Looper.getMainLooper());
     final ConnectManager manager;
     private JSONObject state;
@@ -70,6 +71,9 @@ final class ConnectPlayback implements ConnectManager.Listener,ConnectSessionPla
             @Override public void onEvents(Player p,Player.Events events){if(!preparing)publish();}
             @Override public void onMediaItemTransition(MediaItem item,int reason){
                 if(preparing)return;
+                if(item!=null&&PlaybackService.waveActive()&&PlaybackService.waveTrack(item.mediaId)!=null){
+                    history.clear();previousId="";navigatingBack=false;return;
+                }
                 if(!navigatingBack&&!previousId.isEmpty()&&(item==null||!previousId.equals(item.mediaId))){history.add(previousId);if(history.size()>10000)history.remove(0);}
                 navigatingBack=false;
                 previousId=item==null?"":item.mediaId;
@@ -78,6 +82,7 @@ final class ConnectPlayback implements ConnectManager.Listener,ConnectSessionPla
         manager.start();handler.postDelayed(heartbeat,3000);
     }
 
+    void wave(WavePlayback value){wave=value;if(state!=null){if(remoteActive())value.detach();else value.restore();}}
     boolean preparing(){return preparing;}
     void finishPreparationPaused(){preparing=false;player.pause();sessionStateChanged.run();publish();}
     void close(){closed=true;handler.removeCallbacksAndMessages(null);manager.stop();api.close();}
@@ -88,7 +93,7 @@ final class ConnectPlayback implements ConnectManager.Listener,ConnectSessionPla
     }
     private String metadataRequest="",metadataFailed="";
     private long metadataFailedAt;
-    @Override public void state(JSONObject value){if(closed)return;state=value;stateReceivedAt=SystemClock.elapsedRealtime();sessionStateChanged.run();resolveRemoteMetadata();}
+    @Override public void state(JSONObject value){if(closed)return;state=value;stateReceivedAt=SystemClock.elapsedRealtime();if(wave!=null){if(remoteActive())wave.detach();else wave.restore();}sessionStateChanged.run();resolveRemoteMetadata();}
     private void resolveRemoteMetadata(){
         MediaItem item=remoteMediaItem();
         if(!remoteActive()||item==null||knownTracks.containsKey(item.mediaId)||item.mediaId.equals(metadataRequest)||(item.mediaId.equals(metadataFailed)&&SystemClock.elapsedRealtime()-metadataFailedAt<10000))return;
@@ -126,6 +131,7 @@ final class ConnectPlayback implements ConnectManager.Listener,ConnectSessionPla
             .put("duration_seconds",durationMs()/1000.0)
             .put("queue",queue).put("shuffle_order",order).put("playback_history",past)
             .put("queue_source",queueSource)
+            .put("wave_session_id",wave==null||wave.sessionId()==null?JSONObject.NULL:wave.sessionId())
             .put("playing",intent).put("is_playing",actual).put("buffering",buffering)
             .put("playback_status",ConnectPlaybackStatus.status(intent,actual,buffering,preparing)).put("shuffle",player.getShuffleModeEnabled())
             .put("repeat_mode",player.getRepeatMode()==Player.REPEAT_MODE_ONE?"one":player.getRepeatMode()==Player.REPEAT_MODE_ALL?"all":"off")
@@ -137,18 +143,18 @@ final class ConnectPlayback implements ConnectManager.Listener,ConnectSessionPla
         if(closed){done.finish(false,"Плеер закрыт");return;}
         if(action.equals("transfer")){prepare(payload,done);return;}
         try{
-            if(action.equals("deactivate")){player.pause();done.finish(true,"");return;}
+            if(action.equals("deactivate")){if(wave!=null)wave.detach();player.pause();done.finish(true,"");return;}
             if(action.equals("activate")){
                 if(payload.has("position_seconds")){PlaybackService.requestLocalSeek(Math.round(Math.max(0,payload.optDouble("position_seconds"))*1000));}
                 player.setPlayWhenReady(payload.optBoolean("playing"));
             }else switch(action){
                 case "play" -> player.play();
                 case "pause" -> player.pause();
-                case "next" -> player.seekToNextMediaItem();
-                case "previous" -> previous();
+                case "next" -> { if(wave!=null&&wave.active()){navigateWave(true,done);return;}player.seekToNextMediaItem(); }
+                case "previous" -> { if(wave!=null&&wave.active()){navigateWave(false,done);return;}previous(); }
                 case "seek" -> PlaybackService.requestLocalSeek(Math.round(Math.max(0,payload.optDouble("position_seconds"))*1000));
-                case "set_shuffle" -> player.setShuffleModeEnabled(payload.optBoolean("enabled"));
-                case "set_repeat" -> player.setRepeatMode(payload.optString("mode").equals("one")?Player.REPEAT_MODE_ONE:payload.optString("mode").equals("all")?Player.REPEAT_MODE_ALL:Player.REPEAT_MODE_OFF);
+                case "set_shuffle" -> { if(wave!=null&&wave.active()){done.finish(false,"Shuffle недоступен в волне");return;}player.setShuffleModeEnabled(payload.optBoolean("enabled")); }
+                case "set_repeat" -> { if(wave!=null&&wave.active()){done.finish(false,"Повтор недоступен в волне");return;}player.setRepeatMode(payload.optString("mode").equals("one")?Player.REPEAT_MODE_ONE:payload.optString("mode").equals("all")?Player.REPEAT_MODE_ALL:Player.REPEAT_MODE_OFF); }
                 case "set_volume" -> player.setVolume((float)Math.max(0,Math.min(1,payload.optDouble("volume",1))));
                 default -> {done.finish(false,"Неизвестная команда");return;}
             }
@@ -157,6 +163,16 @@ final class ConnectPlayback implements ConnectManager.Listener,ConnectSessionPla
             long expected=action.equals("seek")||payload.has("position_seconds")?Math.round(Math.max(0,payload.optDouble("position_seconds"))*1000):player.getCurrentPosition();
             awaitReady(item.mediaId,expected,()->{if(action.equals("activate")){preparing=false;sessionStateChanged.run();}done.finish(true,"");},done);
         }catch(Exception error){preparing=false;done.finish(false,error.getMessage());}
+    }
+
+    private void navigateWave(boolean next,ConnectManager.Completion done){
+        java.util.function.Consumer<Boolean> settled=success->handler.post(()->{
+            if(!success){done.finish(false,"Волна отсоединена или команда отклонена");return;}
+            Track current=wave==null?null:wave.currentTrack();
+            if(current==null){done.finish(false,"Волна не подтвердила переключение");return;}
+            awaitReady(current.id,player.getCurrentPosition(),()->done.finish(true,""),done);
+        });
+        if(next)wave.next(settled);else wave.previous(settled);
     }
 
     public void previous(){
@@ -169,6 +185,33 @@ final class ConnectPlayback implements ConnectManager.Listener,ConnectSessionPla
     }
 
     private void prepare(JSONObject payload,ConnectManager.Completion done){
+        String waveId=payload.isNull("wave_session_id")?"":payload.optString("wave_session_id","");
+        if(!waveId.isEmpty()){
+            if(wave==null){done.finish(false,"Wave не поддерживается");return;}
+            preparing=true;player.pause();int generation=++preparationGeneration;
+            boolean[] prepared={false};
+            String current=payload.optString("track_id");long position=Math.round(Math.max(0,payload.optDouble("position_seconds"))*1000);
+            handler.postDelayed(()->{
+                if(closed||!preparing||generation!=preparationGeneration)return;
+                preparationGeneration++;wave.detach();preparing=false;player.pause();sessionStateChanged.run();
+                if(!prepared[0])done.finish(false,"Передача волны не подтверждена");
+            },35000);
+            wave.attach(waveId,current,position,success->handler.post(()->{
+                if(closed||!preparing||generation!=preparationGeneration)return;
+                if(!success){preparing=false;player.pause();done.finish(false,"Не удалось получить переданную волну");return;}
+                knownTracks.clear();for(int i=0;i<player.getMediaItemCount();i++){
+                    Track track=wave.track(player.getMediaItemAt(i).mediaId);if(track!=null)knownTracks.put(track.id,track);
+                }
+                queueSource=payload.optString("queue_source","Моя волна");previousId=current;
+                awaitReady(current,position,()->{
+                    if(closed||!preparing||generation!=preparationGeneration)return;
+                    if(!payload.optBoolean("transfer_prepare")){preparing=false;player.setPlayWhenReady(payload.optBoolean("playing"));}
+                    prepared[0]=true;done.finish(true,"");
+                },(ready,error)->handler.post(()->{if(generation==preparationGeneration){wave.detach();preparing=false;player.pause();done.finish(false,"Плеер не подтвердил передачу волны");}}));
+            }));
+            return;
+        }
+        if(wave!=null)wave.detach();
         JSONArray ids=payload.optJSONArray("queue");String current=payload.optString("track_id");
         if(ids==null||ids.length()==0||current.isEmpty()){done.finish(false,"Пустая очередь");return;}
         JSONObject body=new JSONObject();try{body.put("ids",ids);}catch(Exception ignored){}

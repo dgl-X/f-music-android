@@ -1,7 +1,6 @@
 package org.familymusic.client;
 
 import android.content.Context;
-import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.text.InputType;
 import android.view.Gravity;
@@ -20,18 +19,19 @@ final class ProblemReportForm {
         content = new LinearLayout(context);
         content.setOrientation(LinearLayout.VERTICAL);
         content.setPadding(dp(22), dp(18), dp(22), dp(8));
-        TextView note = label("Опишите, что произошло и что вы нажимали перед ошибкой. Вместе с описанием отправятся состояние плеера и последние 120 технических событий.", 14, Color.rgb(180, 184, 194));
+        TextView note = label("Опишите, что произошло и что вы нажимали перед ошибкой. Вместе с описанием отправятся состояние плеера и последние 120 технических событий.", 14, context.getColor(R.color.signal_muted));
         note.setPadding(0, 0, 0, dp(14));
         content.addView(note);
         description = new EditText(context);
+        description.setContentDescription("Описание проблемы");
         description.setHint("Например: быстро переключил пять песен, на шестой пропала перемотка…");
-        description.setTextColor(Color.WHITE);
-        description.setHintTextColor(Color.rgb(125, 130, 142));
+        description.setTextColor(context.getColor(R.color.signal_text));
+        description.setHintTextColor(context.getColor(R.color.signal_muted));
         description.setGravity(Gravity.TOP);
         description.setMinLines(5);
         description.setMaxLines(9);
         description.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-        description.setBackground(round(Color.rgb(25, 28, 35), 12));
+        description.setBackground(round(context.getColor(R.color.signal_surface), 12));
         description.setPadding(dp(14), dp(12), dp(14), dp(12));
         content.addView(description, new LinearLayout.LayoutParams(-1, -2));
 

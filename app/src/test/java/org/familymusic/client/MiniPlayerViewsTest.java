@@ -39,9 +39,32 @@ public class MiniPlayerViewsTest {
         assertEquals("", page.artist.getText().toString());
         assertSame(page.cover, page.bar.getChildAt(0));
         assertSame(page.playPause, page.bar.getChildAt(3));
+        assertSame(page.bar, page.root.getChildAt(0));
+        assertSame(page.progress, page.root.getChildAt(1));
+        assertEquals(1000, page.progress.getMax());
+        page.progress.setProgress(420);
+        assertEquals(420, page.progress.getProgress());
         assertEquals("Воспроизвести", page.playPause.getContentDescription());
         page.title.setText("Трек");
         assertEquals("Трек", page.title.getText().toString());
         assertEquals(View.VISIBLE, page.cover.getVisibility());
     }
+    @Test @Config(qualifiers="w320dp-h640dp-mdpi")
+    public void compactPlayerAllowsLargeMetadataWithoutFixedHeightClipping() {
+        Application context = RuntimeEnvironment.getApplication();
+        android.content.res.Configuration config = new android.content.res.Configuration(context.getResources().getConfiguration());
+        config.fontScale = 1.5f;
+        context.getResources().updateConfiguration(config, context.getResources().getDisplayMetrics());
+        MiniPlayerViews.Page page = views().create(() -> {}, () -> {}, () -> {}, () -> {});
+        page.title.setText("Длинное название песни");page.artist.setText("Северный берег");
+        page.root.measure(View.MeasureSpec.makeMeasureSpec(320, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(200, View.MeasureSpec.AT_MOST));
+        page.root.layout(0, 0, 320, page.root.getMeasuredHeight());
+        assertTrue(page.title.getHeight() >= page.title.getLayout().getHeight());
+        assertTrue(page.artist.getHeight() >= page.artist.getLayout().getHeight());
+        assertEquals(View.GONE, page.bar.getChildAt(2).getVisibility());
+        assertTrue(page.title.getWidth() > 100);
+        assertEquals(View.VISIBLE, page.playPause.getVisibility());
+    }
+
 }

@@ -41,6 +41,18 @@ public class TrackAdapterUpdatesTest {
         assertEquals(List.of(0), changed);
     }
 
+    @Test public void playingTrackUpdatesRowsOnlyWhenStateChanges() throws Exception {
+        TrackAdapter adapter = new TrackAdapter(null, null, null);
+        adapter.setTracks(List.of(track("one", false, ""), track("two", false, "")));
+        List<Integer> changed = observe(adapter);
+        adapter.setPlaying("one", true);
+        assertEquals(List.of(0), changed);
+        adapter.setPlaying("one", true);
+        assertEquals(List.of(0), changed);
+        adapter.setPlaying("two", false);
+        assertEquals(List.of(0, 0, 1), changed);
+    }
+
     private List<Integer> observe(TrackAdapter adapter) {
         List<Integer> changed = new ArrayList<>();
         adapter.registerAdapterDataObserver(new RecyclerView.AdapterDataObserver() {

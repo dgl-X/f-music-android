@@ -1,7 +1,6 @@
 package org.familymusic.client;
 
 import android.content.Context;
-import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
@@ -21,10 +20,10 @@ final class SelectionBarViews {
         screen = new LinearLayout(context); screen.setGravity(Gravity.CENTER_VERTICAL);
         screen.setPadding(dp(context, 10), dp(context, 5), dp(context, 8), dp(context, 5));
         GradientDrawable background = new GradientDrawable();
-        background.setColor(Color.rgb(25, 28, 35)); background.setCornerRadius(dp(context, 14));
+        background.setColor(context.getColor(R.color.signal_surface)); background.setCornerRadius(dp(context, 14));
         screen.setBackground(background);
         title = new TextView(context); title.setText("Выбрано: 0"); title.setTextSize(14);
-        title.setTextColor(Color.WHITE); title.setGravity(Gravity.CENTER_VERTICAL);
+        title.setTextColor(context.getColor(R.color.signal_text)); title.setGravity(Gravity.CENTER_VERTICAL);
         title.setTypeface(null, Typeface.BOLD);
         screen.addView(title, new LinearLayout.LayoutParams(0, dp(context, 46), 1));
         add(context, buttons, "☷", "Добавить в плейлист", playlist, false);
@@ -37,7 +36,7 @@ final class SelectionBarViews {
     private void add(Context context, Function<String, Button> buttons, String text,
             String description, Runnable action, boolean destructive) {
         Button button = buttons.apply(text); button.setContentDescription(description);
-        if (destructive) button.setTextColor(Color.rgb(255, 100, 120));
+        if (destructive) button.setTextColor(context.getColor(R.color.signal_danger));
         button.setOnClickListener(view -> action.run());
         screen.addView(button, new LinearLayout.LayoutParams(dp(context, 45), dp(context, 46)));
     }

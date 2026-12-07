@@ -1,7 +1,6 @@
 package org.familymusic.client;
 
 import android.content.Context;
-import android.graphics.Color;
 import android.graphics.Typeface;
 import android.text.InputType;
 import android.view.Gravity;
@@ -66,8 +65,12 @@ final class EditorViews {
         EditText title = input.apply("Название плейлиста", false);
         title.setText(initial);
         title.setSelectAllOnFocus(true);
-        // Preserve the existing extra dp conversion of the top margin.
-        page.screen.addView(title, margin(-1, dp(54), 0, dp(28), 0, 14));
+        title.setSingleLine(true);
+        title.setMinHeight(dp(54));
+        title.setContentDescription("Название плейлиста");
+        title.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(120)});
+        title.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        page.screen.addView(title, margin(-1, -2, 0, 20, 0, 14));
         page.screen.addView(page.save, new LinearLayout.LayoutParams(-1, dp(52)));
         page.screen.addView(new View(context), new LinearLayout.LayoutParams(-1, 0, 1));
         return new Playlist(page, title);
@@ -86,9 +89,10 @@ final class EditorViews {
         EditText year = input.apply("Год", false);
         year.setInputType(InputType.TYPE_CLASS_NUMBER);
         year.setText(track.year == null ? "" : String.valueOf(track.year));
-        form.addView(title, new LinearLayout.LayoutParams(-1, dp(50)));
+        for (EditText field : new EditText[]{title, artist, album, genre, year}) field.setMinHeight(dp(52));
+        form.addView(title, new LinearLayout.LayoutParams(-1, -2));
         for (EditText field : new EditText[]{artist, album, genre, year}) {
-            form.addView(field, margin(-1, dp(50), 0, 8, 0, 0));
+            form.addView(field, margin(-1, -2, 0, 8, 0, 0));
         }
         page.screen.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         page.screen.addView(page.save, new LinearLayout.LayoutParams(-1, dp(52)));
@@ -111,12 +115,11 @@ final class EditorViews {
         TextView heading = new TextView(context);
         heading.setText(title);
         heading.setTextSize(21);
-        heading.setTextColor(Color.WHITE);
+        heading.setTextColor(context.getColor(R.color.signal_text));
         heading.setTypeface(null, Typeface.BOLD);
         heading.setGravity(Gravity.CENTER);
-        top.addView(close, new LinearLayout.LayoutParams(dp(52), dp(52)));
-        top.addView(heading, new LinearLayout.LayoutParams(0, dp(52), 1));
-        top.addView(new View(context), new LinearLayout.LayoutParams(dp(52), dp(52)));
+        ScreenHeader.bind(top, close, heading, null);
+
         screen.addView(top);
         return new Page(screen, close, primaryButton.apply("Сохранить"));
     }
@@ -124,7 +127,7 @@ final class EditorViews {
     private LinearLayout column() {
         LinearLayout view = new LinearLayout(context);
         view.setOrientation(LinearLayout.VERTICAL);
-        view.setBackgroundColor(Color.rgb(14, 16, 20));
+        view.setBackgroundColor(context.getColor(R.color.signal_background));
         return view;
     }
 

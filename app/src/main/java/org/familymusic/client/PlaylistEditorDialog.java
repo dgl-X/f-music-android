@@ -33,16 +33,23 @@ final class PlaylistEditorDialog {
             if (!dialog.isShowing()) return;
             String value = page.title.getText().toString().trim();
             if (value.isEmpty()) {
-                message.accept("Введите название плейлиста");
+                page.title.setError("Введите название плейлиста");
+                page.title.requestFocus();
                 return;
             }
+            page.title.setError(null);
             dialog.dismiss(); save.accept(value);
+        });
+        page.title.setOnEditorActionListener((view, action, event) -> {
+            if (action != android.view.inputmethod.EditorInfo.IME_ACTION_DONE) return false;
+            page.save.performClick(); return true;
         });
         dialog.setOnCancelListener(ignored -> back.run());
         dialog.setContentView(page.screen);
         dialog.show();
         if (dialog.getWindow() != null) {
             dialog.getWindow().setLayout(-1, -1);
+            dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
             dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
         }
         insets.accept(page.screen);

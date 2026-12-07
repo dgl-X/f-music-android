@@ -94,7 +94,7 @@ public class ServerSettingsActivityTest {
                 android.widget.LinearLayout root = (android.widget.LinearLayout) field.get(screen.activity);
                 android.view.ViewGroup header = (android.view.ViewGroup) root.getChildAt(0);
                 assertTrue(((android.widget.LinearLayout.LayoutParams) header.getLayoutParams()).bottomMargin > 0);
-                assertTrue(((android.widget.LinearLayout.LayoutParams) header.getChildAt(1).getLayoutParams()).getMarginStart() > 0);
+                assertTrue(((android.widget.LinearLayout.LayoutParams) header.getChildAt(0).getLayoutParams()).getMarginEnd() > 0);
             }
         }
     }

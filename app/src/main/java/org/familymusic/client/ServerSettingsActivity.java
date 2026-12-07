@@ -2,7 +2,6 @@ package org.familymusic.client;
 
 import android.app.AlertDialog;
 import android.content.Intent;
-import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
@@ -57,18 +56,16 @@ public final class ServerSettingsActivity extends AppCompatActivity {
         section=ServerSettingsCatalog.find(getIntent().getStringExtra(EXTRA_SECTION));
         if(section==null||cookie.isEmpty()){finish();return;}
         if(state!=null&&List.of("7","30","all").contains(state.getString("period")))period=state.getString("period");
-        screen=new LinearLayout(this);screen.setOrientation(LinearLayout.VERTICAL);screen.setBackgroundColor(Color.rgb(14,16,20));
+        screen=new LinearLayout(this);screen.setOrientation(LinearLayout.VERTICAL);screen.setBackgroundColor(this.getColor(R.color.signal_background));
         screen.setPadding(dp(16),dp(8),dp(16),dp(12));
         LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.CENTER_VERTICAL);
         Button back=button("‹");back.setTextSize(28);back.setOnClickListener(v->finish());
-        TextView title=text(section.web?"Настройки · WEB":section.title,21,Color.WHITE);title.setTypeface(null,Typeface.BOLD);
-        header.addView(back,new LinearLayout.LayoutParams(dp(52),dp(52)));
-        LinearLayout.LayoutParams titleParams=new LinearLayout.LayoutParams(0,-2,1);
-        titleParams.setMarginStart(dp(12));header.addView(title,titleParams);
+        TextView title=text(section.web?"Настройки · WEB":section.title,21,this.getColor(R.color.signal_text));title.setTypeface(null,Typeface.BOLD);
+        ScreenHeader.bind(header, back, title, null);
         LinearLayout.LayoutParams headerParams=new LinearLayout.LayoutParams(-1,-2);
         headerParams.bottomMargin=dp(12);screen.addView(header,headerParams);
-        ScrollView scroll=new ScrollView(this);content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);scroll.addView(content);
-        screen.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));error=text("",14,Color.rgb(255,112,140));screen.addView(error);
+        ScrollView scroll=new ScrollView(this);content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);content.setPadding(0,dp(4),0,dp(24));scroll.addView(content);
+        screen.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));error=text("",14,this.getColor(R.color.signal_danger));error.setPadding(dp(4),0,dp(4),0);error.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);screen.addView(error);
         setContentView(screen);ViewCompat.setOnApplyWindowInsetsListener(screen,(view,insets)->{
             androidx.core.graphics.Insets bars=insets.getInsets(WindowInsetsCompat.Type.systemBars());
             view.setPadding(dp(16)+bars.left,dp(8)+bars.top,dp(16)+bars.right,dp(12)+bars.bottom);return insets;});
@@ -125,7 +122,7 @@ public final class ServerSettingsActivity extends AppCompatActivity {
         note("Загрузка настроек…");request("GET",path,null,state->{
             content.removeAllViews();
             SwitchCompat enabled=new SwitchCompat(this);enabled.setText(recognition?"Включить автораспознавание":"Включить поиск OpenVK в WEB");
-            enabled.setTextColor(Color.WHITE);enabled.setChecked(state.optBoolean("enabled"));content.addView(enabled);
+            enabled.setTextColor(this.getColor(R.color.signal_text));enabled.setChecked(state.optBoolean("enabled"));content.addView(enabled);
             note(recognition?"Неизвестные треки будут добавляться в очередь распознавания.":"Это настройка сервера. Поиск и импорт OpenVK остаются только в WEB; сбой сервиса не влияет на локальную музыку.");
             boolean configured=state.optBoolean(recognition?"key_configured":"token_configured");
             note(configured?"Ключ сохранён на сервере. Пустое поле оставит его без изменений.":"Ключ пока не настроен.");
@@ -133,7 +130,7 @@ public final class ServerSettingsActivity extends AppCompatActivity {
             secret.setSingleLine(true);
             secret.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
             getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
-            SwitchCompat remove=new SwitchCompat(this);remove.setText("Удалить сохранённый ключ");remove.setTextColor(Color.WHITE);remove.setEnabled(configured);content.addView(remove);
+            SwitchCompat remove=new SwitchCompat(this);remove.setText("Удалить сохранённый ключ");remove.setTextColor(this.getColor(R.color.signal_text));remove.setEnabled(configured);content.addView(remove);
             note("Сохранённый секрет не возвращается в приложение. Удаление остановит сервис до добавления нового ключа.");
             Button save=action("Сохранить",()->{});
             save.setOnClickListener(v->{
@@ -157,7 +154,7 @@ public final class ServerSettingsActivity extends AppCompatActivity {
             while(content.getChildCount()>2)content.removeViewAt(2);
             if(!admin){
                 JSONObject prefs=SettingsStatistics.object(measured,"settings");
-                SwitchCompat toggle=new SwitchCompat(this);toggle.setText("Учитывать моё время прослушивания");toggle.setTextColor(Color.WHITE);toggle.setChecked(prefs.optBoolean("enabled"));
+                SwitchCompat toggle=new SwitchCompat(this);toggle.setText("Учитывать моё время прослушивания");toggle.setTextColor(this.getColor(R.color.signal_text));toggle.setChecked(prefs.optBoolean("enabled"));
                 toggle.setPadding(dp(8),dp(12),dp(8),dp(12));content.addView(toggle);
                 toggle.setOnCheckedChangeListener((view,checked)->{
                     if(!checked)PlaybackService.pauseListeningStatistics(prefs.optInt("generation"));toggle.setEnabled(false);
@@ -189,7 +186,7 @@ public final class ServerSettingsActivity extends AppCompatActivity {
     }
     private void loadSwitch(String path,String title,String property){
         note("Загрузка настройки…");request("GET",path,null,data->{
-            content.removeAllViews();SwitchCompat toggle=new SwitchCompat(this);toggle.setText(title);toggle.setTextColor(Color.WHITE);toggle.setChecked(data.optBoolean(property));
+            content.removeAllViews();SwitchCompat toggle=new SwitchCompat(this);toggle.setText(title);toggle.setTextColor(this.getColor(R.color.signal_text));toggle.setChecked(data.optBoolean(property));
             toggle.setPadding(dp(8),dp(16),dp(8),dp(16));content.addView(toggle);
             note(section.key.equals("connect")?"Настройка действует на все твои устройства, не затрагивая другие аккаунты. Музыка не запускается автоматически.":"Новые пользователи получают обычный аккаунт, не права администратора.");
             if(section.key.equals("connect")&&!data.optBoolean("server_enabled"))note("Connect отключён на сервере. Выбор сохранится для дальнейшего включения.");
@@ -210,18 +207,51 @@ public final class ServerSettingsActivity extends AppCompatActivity {
             request("PUT","/me/password",data,result->{current.setText("");next.setText("");confirmation.setText("");save.setEnabled(true);note("Пароль изменён.");});
         });
     }
-    EditText passwordInput(String hint){EditText input=new EditText(this);input.setHint(hint);input.setHintTextColor(Color.GRAY);input.setTextColor(Color.WHITE);
-        input.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);input.setSaveEnabled(false);content.addView(input,new LinearLayout.LayoutParams(-1,dp(64)));return input;}
+    EditText passwordInput(String hint){
+        TextView label=text(hint,13,this.getColor(R.color.signal_muted));
+        label.setPadding(dp(4),dp(16),dp(4),dp(6));content.addView(label);
+        EditText input=new EditText(this);input.setId(View.generateViewId());label.setLabelFor(input.getId());
+        input.setHint(hint);input.setHintTextColor(this.getColor(R.color.signal_muted));input.setTextColor(this.getColor(R.color.signal_text));
+        input.setContentDescription(hint);input.setSingleLine(true);input.setPadding(dp(16),dp(14),dp(16),dp(14));
+        input.setMinHeight(dp(56));input.setBackground(round(this.getColor(R.color.signal_surface)));
+        input.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);input.setSaveEnabled(false);
+        content.addView(input,new LinearLayout.LayoutParams(-1,-2));return input;
+    }
     private void groups(List<SettingsStatistics.Group> groups){for(SettingsStatistics.Group group:groups){
-        TextView heading=text(group.title,16,Color.rgb(255,100,140));heading.setTypeface(null,Typeface.BOLD);content.addView(heading);
-        if(group.rows.isEmpty())note("Пока нет данных");
-        for(String line:group.rows){TextView row=text(line,15,Color.WHITE);row.setBackground(round(Color.rgb(25,28,35)));row.setPadding(dp(16),dp(13),dp(16),dp(13));
-            LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);params.setMargins(0,dp(4),0,dp(4));content.addView(row,params);}
+        TextView heading=text(group.title,18,this.getColor(R.color.signal_text));heading.setTypeface(null,Typeface.BOLD);
+        heading.setPadding(dp(4),dp(26),dp(4),dp(12));androidx.core.view.ViewCompat.setAccessibilityHeading(heading,true);content.addView(heading);
+        if(group.rows.isEmpty())note(group.title.startsWith("Любимые")?"Здесь появится музыка после прослушивания.":"Пока нет данных");
+        for(String line:group.rows){
+            TextView row=text(line,17,this.getColor(R.color.signal_text));
+            int split=line.indexOf('\n');
+            if(split>=0){
+                android.text.SpannableString styled=new android.text.SpannableString(line);
+                styled.setSpan(new android.text.style.ForegroundColorSpan(this.getColor(R.color.signal_muted)),0,split,0);
+                styled.setSpan(new android.text.style.RelativeSizeSpan(.78f),0,split,0);
+                styled.setSpan(new android.text.style.StyleSpan(Typeface.BOLD),split+1,line.length(),0);
+                if(line.length()-split<50)styled.setSpan(new android.text.style.RelativeSizeSpan(1.15f),split+1,line.length(),0);
+                row.setText(styled);
+            }
+            row.setBackground(round(this.getColor(R.color.signal_surface)));row.setPadding(dp(18),dp(16),dp(18),dp(16));
+            row.setLineSpacing(dp(4),1f);row.setMinimumHeight(dp(78));
+            LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);params.setMargins(0,0,0,dp(8));content.addView(row,params);
+        }
     }}
-    private TextView text(String value,int size,int color){TextView view=new TextView(this);view.setText(value);view.setTextSize(size);view.setTextColor(color);view.setPadding(0,dp(10),0,dp(10));return view;}
-    void note(String value){content.addView(text(value,13,Color.rgb(167,171,182)));}
-    private Button button(String title){Button value=new Button(this);value.setText(title);value.setAllCaps(false);value.setTextColor(Color.WHITE);value.setBackground(round(Color.rgb(35,30,42)));return value;}
-    Button action(String title,Runnable action){Button value=button(title);value.setOnClickListener(v->action.run());LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);params.setMargins(0,dp(6),0,dp(6));content.addView(value,params);return value;}
+    private TextView text(String value,int size,int color){
+        TextView view=new TextView(this);view.setText(value);view.setTextSize(size);view.setTextColor(color);
+        view.setLineSpacing(dp(3),1f);view.setPadding(dp(4),dp(10),dp(4),dp(10));return view;
+    }
+    void note(String value){content.addView(text(value,13,this.getColor(R.color.signal_muted)));}
+    private Button button(String title){
+        Button value=new Button(this);value.setText(title);value.setAllCaps(false);value.setSingleLine(false);
+        value.setTextSize(15);value.setMinHeight(dp(52));value.setMinWidth(0);value.setMinimumWidth(0);
+        value.setPadding(dp(16),dp(12),dp(16),dp(12));value.setTextColor(this.getColor(R.color.signal_text));
+        value.setBackground(round(this.getColor(R.color.signal_raised)));return value;
+    }
+    Button action(String title,Runnable action){
+        Button value=button(title);value.setOnClickListener(v->action.run());
+        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);params.setMargins(0,dp(6),0,dp(6));content.addView(value,params);return value;
+    }
     private GradientDrawable round(int color){GradientDrawable value=new GradientDrawable();value.setColor(color);value.setCornerRadius(dp(14));return value;}
     private int dp(int value){return Math.round(value*getResources().getDisplayMetrics().density);}
     private static JSONObject body(String key,Object value){JSONObject result=new JSONObject();try{result.put(key,value);}catch(Exception ignored){}return result;}

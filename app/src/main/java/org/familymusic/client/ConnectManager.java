@@ -130,7 +130,7 @@ final class ConnectManager {
         if (!enabled || !current(currentGeneration)) return;
         JSONObject body = new JSONObject(), capabilities = new JSONObject();
         try {
-            capabilities.put("playback", true).put("playback_ready", true).put("transfer_prepare", true).put("seek", true).put("volume", true).put("shuffle", true).put("repeat", true);
+            capabilities.put("playback", true).put("playback_ready", true).put("transfer_prepare", true).put("wave_v1", true).put("seek", true).put("volume", true).put("shuffle", true).put("repeat", true);
             body.put("id", deviceId).put("name", deviceName).put("client_type", "android").put("capabilities", capabilities);
         } catch (Exception ignored) {}
         api.post("/connect/devices", body, new ApiClient.Callback() {

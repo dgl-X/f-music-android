@@ -2,7 +2,6 @@ package org.familymusic.client;
 
 import android.app.Activity;
 import android.app.Dialog;
-import android.graphics.Color;
 import android.view.Gravity;
 import android.view.View;
 import android.view.Window;
@@ -58,24 +57,26 @@ final class SettingsScreen implements AutoCloseable {
         Dialog shown = new Dialog(activity);
         dialog = shown;
         shown.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        LinearLayout screen = column(); screen.setBackgroundColor(Color.rgb(14, 16, 20));
+        LinearLayout screen = column(); screen.setBackgroundColor(activity.getColor(R.color.signal_background));
         screen.setPadding(dp(16), dp(8), dp(16), dp(18));
         LinearLayout top = new LinearLayout(activity); top.setGravity(Gravity.CENTER_VERTICAL);
         Button back = buttons.apply("‹"); back.setTextSize(28);
-        TextView title = label("Настройки", 22, Color.WHITE);
+        TextView title = label("Настройки", 22, activity.getColor(R.color.signal_text));
         title.setTypeface(null, android.graphics.Typeface.BOLD); title.setGravity(Gravity.CENTER);
-        top.addView(back, new LinearLayout.LayoutParams(dp(52), dp(52)));
-        top.addView(title, new LinearLayout.LayoutParams(0, dp(52), 1));
-        top.addView(new View(activity), new LinearLayout.LayoutParams(dp(52), dp(52)));
+        ScreenHeader.bind(top, back, title, null);
+
         screen.addView(top);
         ScrollView scroll = new ScrollView(activity);
         LinearLayout content = column(); content.setPadding(0, dp(10), 0, dp(14)); scroll.addView(content);
+        TextView intro = label("Звук, музыка без интернета и настройки вашего аккаунта.", 14, activity.getColor(R.color.signal_muted));
+        intro.setPadding(dp(4), dp(4), dp(4), dp(4));
+        intro.setLineSpacing(dp(3), 1f); content.addView(intro);
 
         widgets.addSection(content, "ЗВУК И КАЧЕСТВО");
         row(content, "По Wi‑Fi", SettingsPresentation.qualityName(settings.wifiQuality()), Action.WIFI_QUALITY);
         row(content, "Через мобильную сеть", SettingsPresentation.qualityName(settings.mobileQuality()), Action.MOBILE_QUALITY);
         row(content, "Скачивание", SettingsPresentation.qualityName(settings.downloadQuality()), Action.DOWNLOAD_QUALITY);
-        toggle(content, "Выравнивание громкости", "ReplayGain, оригиналы не изменяются", settings.loudnessNormalization(), value -> {
+        toggle(content, "Выравнивание громкости", "Песни звучат ровнее, оригиналы не меняются", settings.loudnessNormalization(), value -> {
             settings.putBoolean("loudness_normalization", value); actions.accept(Action.NORMALIZATION_CHANGED);
         });
         widgets.addSection(content, "КЭШ И ЗАГРУЗКИ");
@@ -85,8 +86,8 @@ final class SettingsScreen implements AutoCloseable {
         toggle(content, "Smart Cache", "Хранить недавно прослушанные треки", settings.smartCacheEnabled(), value -> settings.putBoolean("smart_cache_enabled", value));
         toggle(content, "Smart Cache только по Wi‑Fi", "Фоновая догрузка целого трека", settings.smartCacheWifiOnly(), value -> settings.putBoolean("smart_cache_wifi_only", value));
         row(content, "Размер Smart Cache", SettingsPresentation.sizeName(settings.cacheBytes()), Action.CACHE_SIZE);
-        row(content, "Следующих треков", settings.smartCacheDepth() + " · предзагрузка по " + SettingsPresentation.sizeName(settings.prefetchBytes()), Action.CACHE_DEPTH);
-        row(content, "Объём начала трека", SettingsPresentation.sizeName(settings.prefetchBytes()), Action.PREFETCH_SIZE);
+        row(content, "Подготовить заранее", settings.smartCacheDepth() + " · предзагрузка по " + SettingsPresentation.sizeName(settings.prefetchBytes()), Action.CACHE_DEPTH);
+        row(content, "Предзагрузка начала трека", SettingsPresentation.sizeName(settings.prefetchBytes()), Action.PREFETCH_SIZE);
         row(content, "Скачать «Мне нравится»", summary.likedDownloads, Action.DOWNLOAD_LIKED);
         row(content, "Загрузки и офлайн", summary.downloads, Action.DOWNLOADS);
         row(content, "Хранилище и очистка", summary.storage, Action.STORAGE);
@@ -97,17 +98,18 @@ final class SettingsScreen implements AutoCloseable {
         widgets.addSection(content, "АККАУНТ");
         for (String key : java.util.List.of("listening", "connect", "password")) {
             ServerSettingsCatalog.Section item = ServerSettingsCatalog.find(key);
-            widgets.addSetting(content, item.title, key.equals("listening") ? "Время, топы, согласие и очистка" : "Настройка аккаунта на сервере",
+            widgets.addSetting(content, item.title, key.equals("listening") ? "Время прослушивания и любимая музыка" : key.equals("connect") ? "Слушать и управлять на своих устройствах" : "Обновить пароль текущего аккаунта",
                     () -> open(() -> serverSection.accept(item.key)));
         }
         row(content, "Устройства", "Активные входы и управление сессиями", Action.SESSIONS);
         row(content, "О приложении и диагностика", "Версия и локальные данные", Action.DIAGNOSTICS);
         row(content, "Сообщить об ошибке", "Описание и журнал плеера", Action.REPORT);
         LinearLayout admin = column(); content.addView(admin);
-        TextView loading = label("Проверяем доступ к администрированию…", 12, Color.GRAY); admin.addView(loading);
-        Button logout = menuRows.apply("Выйти из аккаунта"); logout.setTextColor(Color.rgb(255, 100, 120));
+        TextView loading = label("Проверяем доступ к администрированию…", 12, activity.getColor(R.color.signal_muted)); admin.addView(loading);
+        Button logout = menuRows.apply("Выйти из аккаунта"); logout.setTextColor(activity.getColor(R.color.signal_danger));
         logout.setOnClickListener(view -> open(() -> actions.accept(Action.LOGOUT)));
-        LinearLayout.LayoutParams logoutLayout = new LinearLayout.LayoutParams(-1, dp(58));
+        logout.setMinimumHeight(dp(58)); logout.setSingleLine(false);
+        LinearLayout.LayoutParams logoutLayout = new LinearLayout.LayoutParams(-1, -2);
         logoutLayout.setMargins(0, 0, 0, dp(8)); content.addView(logout, logoutLayout);
         screen.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         back.setOnClickListener(view -> { if (dialog == shown) close(); });

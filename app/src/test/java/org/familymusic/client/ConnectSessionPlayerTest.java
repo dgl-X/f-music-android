@@ -171,4 +171,36 @@ public class ConnectSessionPlayerTest {
             assertEquals("local-a",controller.getCurrentMediaItem().mediaId);assertEquals("Local A",controller.getMediaMetadata().title.toString());
         }finally{if(controller!=null)controller.release();session.release();}
     }
+    @Test public void systemNextAndPreviousFollowWaveWhileShuffleRemainsServerOwned() throws Exception {
+        remote.active=false;
+        java.util.List<ApiClient.Callback> replies=new ArrayList<>();
+        java.util.List<JSONObject> commands=new ArrayList<>();
+        android.content.SharedPreferences saved=RuntimeEnvironment.getApplication().getSharedPreferences("wave-session-test",0);
+        saved.edit().clear().commit();
+        WavePlayback wave=new WavePlayback(local,(method,path,body,callback)->{commands.add(body);replies.add(callback);},
+                track->item(track.id,track.title),saved,()->true,tracks->{});
+        try {
+            ConnectSessionPlayer session=new ConnectSessionPlayer(local,remote,wave);
+            wave.start();
+            JSONObject first=new JSONObject().put("id","11111111-1111-4111-8111-111111111111").put("source","all").put("revision",0)
+                    .put("current",new JSONObject().put("id","wave-a"))
+                    .put("next",new JSONArray().put(new JSONObject().put("id","wave-b")));
+            replies.get(0).success(new JSONObject().put("session",first));
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+            session.pause();session.seekToNextMediaItem();
+            assertEquals("wave-b",local.getCurrentMediaItem().mediaId);
+            assertFalse(local.getPlayWhenReady());
+            assertEquals("next",commands.get(1).getString("action"));
+            session.setShuffleModeEnabled(true);session.setRepeatMode(Player.REPEAT_MODE_ALL);
+            assertFalse(local.getShuffleModeEnabled());assertEquals(Player.REPEAT_MODE_OFF,local.getRepeatMode());
+            assertFalse(session.getAvailableCommands().contains(Player.COMMAND_SET_SHUFFLE_MODE));
+            JSONObject second=new JSONObject(first.toString()).put("revision",1).put("has_previous",true)
+                    .put("current",new JSONObject().put("id","wave-b")).put("next",new JSONArray());
+            replies.get(1).success(new JSONObject().put("session",second));
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+            local.seekTo(0);session.seekToPrevious();
+            assertEquals("previous",commands.get(2).getString("action"));
+            assertTrue(remote.commands.isEmpty());
+        } finally {wave.close();}
+    }
 }

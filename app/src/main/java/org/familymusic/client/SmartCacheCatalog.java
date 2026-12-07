@@ -15,6 +15,25 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 final class SmartCacheCatalog {
+    private static java.lang.ref.WeakReference<Context> application = new java.lang.ref.WeakReference<>(null);
+    private static final Map<String, SmartCacheCatalog> shared = new LinkedHashMap<String, SmartCacheCatalog>(4, .75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<String, SmartCacheCatalog> entry) { return size() > 4; }
+    };
+
+    static synchronized SmartCacheCatalog get(Context context) {
+        Context current = context.getApplicationContext();
+        if (application.get() != current) {
+            shared.clear();
+            application = new java.lang.ref.WeakReference<>(current);
+        }
+        SmartCacheCatalog catalog = shared.get(ApiClient.ORIGIN);
+        if (catalog == null) {
+            catalog = new SmartCacheCatalog(current);
+            shared.put(ApiClient.ORIGIN, catalog);
+        }
+        return catalog;
+    }
+
     private static final ExecutorService WRITER = Executors.newSingleThreadExecutor(runnable -> {
         Thread thread = new Thread(runnable, "smart-cache-catalog");
         thread.setDaemon(true);

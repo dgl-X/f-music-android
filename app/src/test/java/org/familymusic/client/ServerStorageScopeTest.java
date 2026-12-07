@@ -147,4 +147,15 @@ public class ServerStorageScopeTest {
         public boolean isTerminated(){return stopped;}
         public boolean awaitTermination(long timeout,TimeUnit unit){return stopped;}
     }
+    @Test public void waveAndActivityShareTheCatalogWithinOneServer() throws Exception {
+        SmartCacheCatalog first=SmartCacheCatalog.get(context);
+        assertSame(first,SmartCacheCatalog.get(context));
+        ApiClient.ORIGIN=B;
+        SmartCacheCatalog second=SmartCacheCatalog.get(context);
+        assertNotSame(first,second);
+        ApiClient.ORIGIN=A;
+        assertSame(first,SmartCacheCatalog.get(context));
+        first.remember(track("Wave"),"original");drainCatalog();
+        assertTrue(SmartCacheCatalog.get(context).hasEntries());
+    }
 }

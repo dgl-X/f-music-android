@@ -18,11 +18,11 @@ import static org.junit.Assert.*;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 28, application = Application.class)
 public class DownloadManagerViewsTest {
-    @Test public void shellKeepsSymmetricHeaderAndCallerOwnedBackAction() {
+    @Test public void shellKeepsReadableHeaderAndCallerOwnedBackAction() {
         DownloadManagerViews.Page page = views().shell();
         android.view.ViewGroup header = (android.view.ViewGroup) page.screen.getChildAt(0);
         assertSame(page.close, header.getChildAt(0));
-        assertEquals(header.getChildAt(0).getLayoutParams().width, header.getChildAt(2).getLayoutParams().width);
+        assertEquals(2, header.getChildCount());
         assertFalse(page.close.hasOnClickListeners());
         assertSame(page.content, ((android.widget.ScrollView) page.screen.getChildAt(1)).getChildAt(0));
     }

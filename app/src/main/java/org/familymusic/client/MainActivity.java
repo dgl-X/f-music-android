@@ -12,7 +12,6 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.net.ConnectivityManager;
 import android.net.NetworkCapabilities;
-import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
@@ -134,7 +133,7 @@ public final class MainActivity extends AppCompatActivity implements TrackAdapte
         offline = new OfflineStore(this);
         settings = new AppSettings(this);
         serverSettingsLauncher=getActivityResultRegistry().register("server-settings",this,new ActivityResultContracts.StartActivityForResult(),result->{if(api.hasSession()&&!showingLogin)showSettings();});
-        smartCacheCatalog = new SmartCacheCatalog(this);
+        smartCacheCatalog = SmartCacheCatalog.get(this);
         audioPicker = registerForActivityResult(new ActivityResultContracts.OpenMultipleDocuments(), uris -> {
             if (uris.isEmpty()) return;
             for (Uri uri : uris) {
@@ -152,7 +151,7 @@ public final class MainActivity extends AppCompatActivity implements TrackAdapte
             if (offline.hasTracks() || smartCacheCatalog.hasEntries()) {
                 librarySection.downloadedOnly = true; librarySection.likedOnly = false; showLibrary();
                 sessionGet("/me", new UiCallback() {
-                    @Override void ok(JSONObject json) { librarySection.downloadedOnly = false; librarySection.likedOnly = true; updateTabs(); loadTracks(); }
+                    @Override void ok(JSONObject json) { librarySection.finishStartupVerification(); }
                     @Override void fail(String message) { /* Offline library is already usable. */ }
                     @Override void failStatus(int status, String message) {
                         if (ApiClient.isAuthenticationFailure(status)) { api.clearSession(); showLogin(); }
@@ -209,7 +208,7 @@ public final class MainActivity extends AppCompatActivity implements TrackAdapte
                     cancelLibraryRequest();
                     offline.finish();
                     offline = new OfflineStore(this);
-                    smartCacheCatalog = new SmartCacheCatalog(this);
+                    smartCacheCatalog = SmartCacheCatalog.get(this);
                     downloadsInProgress.clear(); playbackSection.playbackTracks.clear();
                     stopService(new Intent(this, PlaybackService.class));
                     stopService(new Intent(this, LikedDownloadService.class));
@@ -225,12 +224,32 @@ public final class MainActivity extends AppCompatActivity implements TrackAdapte
                 body.put("client_name", "Family Music Android " + appVersion());
             } catch (Exception ignored) {}
             api.post("/login", body, new UiCallback(true) {
-                @Override void ok(JSONObject json) { showLibrary(); }
-                @Override void fail(String message) { login.setEnabled(true); login.setText("Войти  →"); error.setText(message); }
+                @Override void ok(JSONObject json) {
+                    sessionGet("/me", new UiCallback() {
+                        @Override void ok(JSONObject user) { showLibrary(); }
+
+                        @Override void fail(String message) { restoreLoginButton(message); }
+
+                        @Override void failStatus(int status, String message) {
+                            if (ApiClient.isAuthenticationFailure(status)) {
+                                api.clearSession();
+                                restoreLoginButton("Сервер отклонил новую сессию. Попробуй войти ещё раз");
+                            } else restoreLoginButton(message);
+                        }
+                    });
+                }
+
+                private void restoreLoginButton(String message) {
+                    login.setEnabled(true);
+                    login.setText("Войти  →");
+                    error.setText(message);
+                }
+
+                @Override void fail(String message) { restoreLoginButton(message); }
             });
         });
         setContentView(page.root);
-        applySystemInsets(page.root);
+        androidx.core.view.ViewCompat.requestApplyInsets(page.root);
     }
 
     private void showLibrary() { librarySection.showLibrary(); }
@@ -561,7 +580,63 @@ public final class MainActivity extends AppCompatActivity implements TrackAdapte
     }
 
     public void setTrackLiked(Track track, boolean liked, int adapterPosition, Runnable completed) {
+        if (track.external) { likeDiscovery(track, liked, completed); return; }
         trackActions().like(track, liked, completed);
+    }
+
+    private final java.util.Map<String, String> discoveryImports = new java.util.HashMap<>();
+    private final java.util.Set<String> discoveryLikesPending = new java.util.HashSet<>();
+
+    private void likeDiscovery(Track track, boolean liked, Runnable completed) {
+        if (!discoveryLikesPending.add(track.id)) return;
+        final UiCallback owner = actionOwner();
+        final String origin = api.origin(), cookie = api.cookie();
+        final String key = origin + "\n" + cookie + "\n" + track.id;
+        java.util.function.Consumer<String> apply = localId -> {
+            if (!owner.acceptsResponse()) { discoveryLikesPending.remove(track.id); return; }
+            api.sessionRequest(liked ? "PUT" : "DELETE", "/tracks/" + localId + "/like", null, origin, cookie, new UiCallback() {
+                @Override void ok(JSONObject result) {
+                    discoveryLikesPending.remove(track.id);
+                    if (!owner.acceptsResponse()) return;
+                    discoveryImports.put(key, localId);
+                    track.liked = liked;
+                    updateFullPlayer();
+                    if (completed != null) completed.run();
+                    if (liked) toast("Трек добавлен в библиотеку и Мне нравится");
+                }
+                @Override void fail(String message) { discoveryLikesPending.remove(track.id); if (owner.acceptsResponse()) toast(message); }
+            });
+        };
+        if (discoveryImports.containsKey(key)) { apply.accept(discoveryImports.get(key)); return; }
+        api.sessionRequest("POST", "/hitmos/import", new JSONObject(java.util.Map.of("source_id", track.sourceId)),
+                origin, cookie, new UiCallback() {
+            @Override void ok(JSONObject result) {
+                if (!owner.acceptsResponse()) { discoveryLikesPending.remove(track.id); return; }
+                if (!result.isNull("track_id") && !result.optString("track_id").isEmpty()) {
+                    apply.accept(result.optString("track_id")); return;
+                }
+                pollDiscoveryImport(track, result.optString("upload_id"), owner, apply, 0);
+            }
+            @Override void fail(String message) { discoveryLikesPending.remove(track.id); if (owner.acceptsResponse()) toast(message); }
+        });
+    }
+
+    private void pollDiscoveryImport(Track track, String upload, UiCallback owner,
+            java.util.function.Consumer<String> apply, int attempt) {
+        if (!owner.acceptsResponse()) { discoveryLikesPending.remove(track.id); return; }
+        if (attempt >= 60 || upload.isEmpty()) {
+            discoveryLikesPending.remove(track.id); toast("Трек ещё обрабатывается. Повтори лайк позже."); return;
+        }
+        api.get("/uploads/" + android.net.Uri.encode(upload), new UiCallback() {
+            @Override void ok(JSONObject result) {
+                if (!owner.acceptsResponse()) { discoveryLikesPending.remove(track.id); return; }
+                String status = result.optString("status");
+                if (status.equals("ready") || status.equals("duplicate")) { apply.accept(result.optString("track_id")); return; }
+                if (status.equals("failed")) { fail(result.optString("error","Не удалось добавить трек")); return; }
+                playbackSection.stateHandler.postDelayed(() -> pollDiscoveryImport(track,upload,owner,apply,attempt+1),1500);
+            }
+            @Override void fail(String message) { discoveryLikesPending.remove(track.id); if (owner.acceptsResponse()) toast(message); }
+        });
     }
 
     private Track currentTrack() { return playbackSection.currentTrack(); }
@@ -594,7 +669,7 @@ public final class MainActivity extends AppCompatActivity implements TrackAdapte
     public void saveListenedLikedTrack(String mediaId) {
         final String ownerOrigin=api.origin(),ownerCookie=api.cookie();
         Track listened = playbackSection.playbackTracks.get(mediaId);
-        if (!settings.autoSaveLikes() || settings.autoSaveWifiOnly() && !isWifi() || listened == null || listened.remote || !listened.liked || offline.contains(listened.id) || !downloadsInProgress.add(listened.id)) return;
+        if (!settings.autoSaveLikes() || settings.autoSaveWifiOnly() && !isWifi() || listened == null || listened.remote || listened.external || !listened.liked || offline.contains(listened.id) || !downloadsInProgress.add(listened.id)) return;
         if (librarySection.adapter != null) librarySection.adapter.setDownloading(listened.id, true);
         offline.saveFromPlaybackCache(listened, api.cookie(), playbackQuality(listened, streamQuality()), new OfflineStore.Callback() {
             @Override public void done() { runOnUiThread(() -> {
@@ -606,6 +681,12 @@ public final class MainActivity extends AppCompatActivity implements TrackAdapte
                 if(uiClosed||!ownerOrigin.equals(api.origin())||!ownerCookie.equals(api.cookie()))return;
                 downloadsInProgress.remove(listened.id);
                 if (librarySection.adapter != null) librarySection.adapter.setDownloading(listened.id, false);
+                // Playback may finish with a partial cache or a different negotiated variant.
+                // Complete the offline copy through the regular download path.
+                if (settings.autoSaveLikes() && listened.liked && !offline.contains(listened.id)
+                        && (!settings.autoSaveWifiOnly() || isWifi())) {
+                    downloadTrack(listened, false);
+                }
             }); }
         });
     }
@@ -724,6 +805,7 @@ public final class MainActivity extends AppCompatActivity implements TrackAdapte
     }
 
     public void recordHistory(String trackId) {
+        if (trackId.startsWith("hitmos:")) return;
         Track track=playbackSection.playbackTracks.get(trackId);if(track!=null&&track.remote)return;
         JSONObject body = new JSONObject(); try { body.put("track_id", trackId); } catch (Exception ignored) {}
         api.post("/history", body, new ApiClient.Callback() {
@@ -878,7 +960,7 @@ public final class MainActivity extends AppCompatActivity implements TrackAdapte
 
     private void showChoiceScreen(String title, String[] choices, int selected, IntConsumer callback, Runnable backAction) {
         Dialog dialog = new Dialog(this); dialog.requestWindowFeature(Window.FEATURE_NO_TITLE); LinearLayout screen = column(); screen.setPadding(dp(16), dp(8), dp(16), dp(18));
-        LinearLayout top = new LinearLayout(this); top.setGravity(Gravity.CENTER_VERTICAL); Button close = smallButton("‹"); close.setTextSize(28); TextView heading = label(title, 21, Color.WHITE); heading.setTypeface(null, android.graphics.Typeface.BOLD); heading.setGravity(Gravity.CENTER); top.addView(close, new LinearLayout.LayoutParams(dp(52), dp(52))); top.addView(heading, new LinearLayout.LayoutParams(0, dp(52), 1)); top.addView(new View(this), new LinearLayout.LayoutParams(dp(52), dp(52))); screen.addView(top);
+        LinearLayout top = new LinearLayout(this); top.setGravity(Gravity.CENTER_VERTICAL); Button close = smallButton("‹"); close.setTextSize(28); TextView heading = label(title, 21, this.getColor(R.color.signal_text)); heading.setTypeface(null, android.graphics.Typeface.BOLD); heading.setGravity(Gravity.CENTER); ScreenHeader.bind(top, close, heading, null); screen.addView(top);
         View list = new SettingsViews(this).choices(choices, selected, this::menuRow, index -> {
             dialog.dismiss();
             callback.accept(index);

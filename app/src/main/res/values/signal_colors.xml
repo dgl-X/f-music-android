@@ -1,0 +1,19 @@
+<resources>
+    <color name="signal_background">#F5F6F8</color>
+    <color name="signal_surface">#FFFFFF</color>
+    <color name="signal_text">#1C2636</color>
+    <color name="signal_muted">#536078</color>
+    <color name="signal_accent">#34651E</color>
+    <color name="signal_on_accent">#FFFFFF</color>
+    <color name="signal_outline">#C9D1DD</color>
+    <color name="signal_raised">#E9EDF2</color>
+    <color name="signal_selected">#E0EEDB</color>
+    <color name="signal_cover_1">#DCE8F4</color>
+    <color name="signal_cover_2">#E8E0F2</color>
+    <color name="signal_cover_3">#E2EDE5</color>
+    <color name="signal_cover_4">#F2E5DC</color>
+    <color name="signal_cover_5">#E5E2EF</color>
+    <color name="signal_danger">#A42139</color>
+    <color name="signal_danger_surface">#F9E5E9</color>
+    <bool name="signal_light_system_bars">true</bool>
+</resources>

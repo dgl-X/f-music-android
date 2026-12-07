@@ -77,4 +77,15 @@ public class SessionViewsTest {
         views.bind(content, new JSONObject(), item -> fail(), () -> fail());
         assertEquals(1, content.getChildCount());
     }
+
+    @Test public void blankDeviceNamesHaveAnAccessibleFallbackAndActionsCanGrow() throws Exception {
+        LinearLayout content = new LinearLayout(context);
+        views().bind(content, new JSONObject().put("items", new JSONArray().put(session("   ", true))), item -> {}, () -> {});
+        ViewGroup card = (ViewGroup) content.getChildAt(1);
+        assertEquals("●  Неизвестное устройство", ((TextView) card.getChildAt(0)).getText().toString());
+        Button revoke = (Button) card.getChildAt(3);
+        assertEquals(-2, revoke.getLayoutParams().height);
+        assertTrue(revoke.getMinHeight() >= Math.round(48 * context.getResources().getDisplayMetrics().density));
+    }
+
 }

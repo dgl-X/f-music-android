@@ -107,7 +107,7 @@ public class DownloadManagerScreenTest {
             fixture.tasks = new JSONArray("[{\"track\":{\"id\":\"a\"},\"status\":\"downloading\"},{\"track\":{\"id\":\"b\"},\"status\":\"paused\"}]");
             fixture.saved = List.of(new Track(new JSONObject().put("id", "saved")));
             Dialog dialog = fixture.show(); View root = dialog.getWindow().getDecorView();
-            View pause = find(root, "Пауза"), resume = find(root, "Повторить"), remove = find(root, "Удалить");
+            View pause = find(root, "Пауза"), resume = find(root, "Повторить"), remove = find(root, "Убрать");
             pause.performClick(); resume.performClick(); remove.performClick();
             assertEquals(List.of("pause:a", "resume:b", "remove:saved"), fixture.events);
             fixture.owner = false;

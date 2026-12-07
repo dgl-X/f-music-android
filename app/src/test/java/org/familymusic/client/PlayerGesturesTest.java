@@ -106,4 +106,67 @@ public class PlayerGesturesTest {
         assertEquals(0, dismisses + previous + next);
         assertEquals(0f, card.getTranslationX(), .01f);
     }
+
+    private static final class ScrollHost extends android.widget.ScrollView {
+        boolean interceptDisallowed;
+        ScrollHost(android.content.Context context) { super(context); }
+        @Override public void requestDisallowInterceptTouchEvent(boolean disallowed) {
+            interceptDisallowed = disallowed;
+            super.requestDisallowInterceptTouchEvent(disallowed);
+        }
+    }
+
+    private ScrollHost useScrollableCard(int scrollY) {
+        android.content.Context context = screen.getContext();
+        screen.removeAllViews();
+        ScrollHost scroll = new ScrollHost(context);
+        card = new View(context);
+        // ScrollView measures its child with an unspecified height; model real intrinsic content.
+        card.setMinimumHeight(1200);
+        scroll.addView(card, new android.widget.ScrollView.LayoutParams(300, 1200));
+        screen.addView(scroll, new FrameLayout.LayoutParams(300, 400));
+        scroll.measure(View.MeasureSpec.makeMeasureSpec(300, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.EXACTLY));
+        scroll.layout(0, 0, 300, 400);
+        scroll.scrollTo(0, scrollY);
+        new PlayerGestures(1).attach(card, screen, () -> dismisses++, () -> previous++, () -> next++);
+        return scroll;
+    }
+
+    @Test public void upwardDragFromArtworkHandsVerticalScrollingBackToParent() {
+        ScrollHost scroll = useScrollableCard(0);
+        touch(MotionEvent.ACTION_DOWN, 150, 200);
+        assertTrue(scroll.interceptDisallowed);
+        touch(MotionEvent.ACTION_MOVE, 150, 100);
+        assertFalse(scroll.interceptDisallowed);
+        touch(MotionEvent.ACTION_UP, 150, 100);
+        finishAnimations();
+        assertEquals(0f, screen.getTranslationY(), .01f);
+        assertEquals(0, dismisses + previous + next);
+    }
+
+    @Test public void downwardDragWhileScrolledDoesNotDismissThePlayer() {
+        ScrollHost scroll = useScrollableCard(160);
+        assertTrue(scroll.getScrollY() > 0);
+        touch(MotionEvent.ACTION_DOWN, 150, 100);
+        touch(MotionEvent.ACTION_MOVE, 150, 350);
+        assertFalse(scroll.interceptDisallowed);
+        touch(MotionEvent.ACTION_UP, 150, 350);
+        finishAnimations();
+        assertEquals(0f, screen.getTranslationY(), .01f);
+        assertEquals(0, dismisses + previous + next);
+    }
+
+    @Test public void horizontalSwipeKeepsPlaybackGestureEvenInsideScrolledPlayer() {
+        ScrollHost scroll = useScrollableCard(160);
+        touch(MotionEvent.ACTION_DOWN, 220, 100);
+        touch(MotionEvent.ACTION_MOVE, 80, 105);
+        assertTrue(scroll.interceptDisallowed);
+        touch(MotionEvent.ACTION_UP, 80, 105);
+        finishAnimations();
+        assertFalse(scroll.interceptDisallowed);
+        assertEquals(1, next);
+        assertEquals(0, dismisses + previous);
+    }
+
 }

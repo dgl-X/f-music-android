@@ -97,10 +97,24 @@ public class SettingsChoicesTest {
 
     @Test public void startTabChoicePersistsLastTabOption() {
         choices.chooseStartTab();
-        assertEquals(0, selected);
-        pick.accept(3);
+        assertEquals("Мне нравится", names[selected]);
+        pick.accept(java.util.Arrays.asList(names).indexOf("Последний раздел"));
         assertEquals("last", settings.startTab());
         assertEquals(1, refreshes);
         assertTrue(notices.isEmpty());
+    }
+    @Test public void waveCanBeSelectedAsTheStartupPage() {
+        choices.chooseStartTab();
+        pick.accept(java.util.Arrays.asList(names).indexOf("Моя волна"));
+        assertEquals("wave", settings.startTab());
+        assertEquals("Моя волна", SettingsPresentation.startTabName(settings.startTab()));
+        assertEquals(1, refreshes);
+    }
+    @Test public void homeCanBeSelectedWithoutOverwritingTheExistingPreference() {
+        assertEquals("liked", settings.startTab());
+        choices.chooseStartTab();
+        pick.accept(java.util.Arrays.asList(names).indexOf("Слушать"));
+        assertEquals("listen", settings.startTab());
+        assertEquals("Слушать", SettingsPresentation.startTabName(settings.startTab()));
     }
 }

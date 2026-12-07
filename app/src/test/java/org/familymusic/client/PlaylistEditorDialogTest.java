@@ -30,7 +30,8 @@ public class PlaylistEditorDialogTest {
             View save = find(root, "Сохранить");
             save.performClick();
             assertTrue(dialog.isShowing());
-            assertEquals(List.of("Введите название плейлиста"), messages);
+            assertTrue(messages.isEmpty());
+            assertEquals("Введите название плейлиста", ((EditText) find(root, "   ")).getError().toString());
             assertEquals(1, insetViews.size());
             ((EditText) find(root, "   ")).setText("  В дорогу  ");
             save.performClick(); save.performClick();
