@@ -67,7 +67,7 @@ public class MainActivityListsTest {
         String logoutCookie;
         Screen()throws Exception{
             Context context=RuntimeEnvironment.getApplication();
-            Shadows.shadowOf(RuntimeEnvironment.getApplication()).grantPermissions("org.familymusic.client.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION");
+            Shadows.shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(context.getPackageName() + ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION");
             context.getSharedPreferences("session",Context.MODE_PRIVATE).edit().clear().putString("server_origin","https://music.example.com").commit();
             lifecycle=Robolectric.buildActivity(MainActivity.class).create().start().resume();activity=lifecycle.get();
             ((ApiClient)field(activity,"api")).close();

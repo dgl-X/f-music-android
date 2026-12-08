@@ -68,6 +68,8 @@ jobs:
           build_tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -V | tail -1)"
           test -n "$build_tools"
           "$ANDROID_HOME/build-tools/$build_tools/apksigner" verify --verbose --print-certs "$apk"
+          "$ANDROID_HOME/build-tools/$build_tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/apk-badging.txt"
+          grep -q "^package: name='org.fmusic.client' " "$RUNNER_TEMP/apk-badging.txt"
           sha256sum "$apk" > SHA256SUMS
 
       - name: Создать GitHub Release

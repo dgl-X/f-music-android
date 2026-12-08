@@ -5,7 +5,7 @@ plugins {
 def signingProperties = new Properties()
 def signingPropertiesPath = System.getenv('FAMILY_MUSIC_SIGNING_PROPERTIES')
 def serverOrigin = providers.gradleProperty('familyMusicServerOrigin').orElse('https://music.example.com').get()
-def applicationIdentifier = providers.gradleProperty('familyMusicApplicationId').orElse('org.familymusic.client').get()
+def applicationIdentifier = providers.gradleProperty('familyMusicApplicationId').orElse('org.fmusic.client').get()
 if (signingPropertiesPath) {
     def signingPropertiesFile = file(signingPropertiesPath)
     if (!signingPropertiesFile.exists()) throw new GradleException("Signing properties not found: ${signingPropertiesPath}")
