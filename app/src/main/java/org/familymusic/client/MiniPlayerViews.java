@@ -76,7 +76,8 @@ final class MiniPlayerViews {
         playPause.setOnClickListener(view -> toggle.run());
         next.setOnClickListener(view -> nextAction.run());
         bar.setOnClickListener(view -> open.run());
-        root.addView(bar, new LinearLayout.LayoutParams(-1, -2));
+        // Let controls absorb spare height so progress stays at the bottom edge.
+        root.addView(bar, new LinearLayout.LayoutParams(-1, -2, 1));
         ProgressBar progress = new ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal);
         progress.setMax(1000);
         progress.setProgress(0);

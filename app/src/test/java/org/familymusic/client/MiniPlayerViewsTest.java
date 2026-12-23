@@ -67,4 +67,24 @@ public class MiniPlayerViewsTest {
         assertEquals(View.VISIBLE, page.playPause.getVisibility());
     }
 
+    @Test @Config(qualifiers="w390dp-h844dp-mdpi")
+    public void progressStaysAtBottomWhenPlayerHasSpareHeight() {
+        Application context = RuntimeEnvironment.getApplication();
+        for (float scale : new float[]{1f, 1.5f}) {
+            android.content.res.Configuration config = new android.content.res.Configuration(context.getResources().getConfiguration());
+            config.fontScale = scale;
+            context.getResources().updateConfiguration(config, context.getResources().getDisplayMetrics());
+            for (int width : new int[]{320, 390}) for (boolean exact : new boolean[]{false, true}) {
+                MiniPlayerViews.Page page = views().create(() -> {}, () -> {}, () -> {}, () -> {});
+                page.title.setText("Do I Wanna Know?");page.artist.setText("Arctic Monkeys");
+                page.root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(100, exact ? View.MeasureSpec.EXACTLY : View.MeasureSpec.AT_MOST));
+                page.root.layout(0, 0, width, page.root.getMeasuredHeight());
+                assertEquals("Progress must retain only its bottom inset", 3, page.root.getHeight() - page.progress.getBottom());
+                assertTrue(page.bar.getBottom() <= page.progress.getTop());
+                assertTrue(page.bar.getHeight() >= page.cover.getHeight());
+            }
+        }
+    }
+
 }
