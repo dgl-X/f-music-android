@@ -85,7 +85,6 @@ final class NavigationHubViews extends MusicUi {
             shelf.addView(label("Загружаем музыку…", 14, activity.getColor(R.color.signal_muted)));
             content.addView(shelf, margin(-1, -2, 0, 0, 0, 24));
         }
-        row("Открытия", "Новая музыка за пределами библиотеки", R.drawable.ic_nav_listen, "discoveries");
         row("Для вас", "Персональные подборки", R.drawable.ic_nav_tracks, "recommendations");
     }
 

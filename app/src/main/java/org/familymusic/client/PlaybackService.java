@@ -39,8 +39,6 @@ public final class PlaybackService extends MediaSessionService {
     private ExoPlayer audioPlayer;
     private ConnectPlayback connectPlayback;
     private WavePlayback wave;
-    private DiscoveryPlayback discovery;
-    static DiscoveryPlayback discovery() { return activeInstance == null ? null : activeInstance.discovery; }
     private ApiClient waveApi;
     private OfflineStore waveOffline;
     private PlaybackListeningStatistics listeningStatistics;
@@ -200,7 +198,6 @@ public final class PlaybackService extends MediaSessionService {
                 cancelPrefetch();
                 MediaItem current = player.getCurrentMediaItem();
                 String mediaId = current == null ? "" : current.mediaId;
-                if (discovery != null && discovery.active() && mediaId.startsWith("hitmos:")) return;
                 if(error.errorCode>=3000&&error.errorCode<5000&&PlaybackCache.get(PlaybackService.this).rejectNative(current)){
                     long position=Math.max(0,player.getCurrentPosition());int index=player.getCurrentMediaItemIndex();
                     DiagnosticLog.add(PlaybackService.this,"native decoder rejected, select AAC for current track");
@@ -291,10 +288,6 @@ public final class PlaybackService extends MediaSessionService {
                     @Override public String deviceId() { return connectPlayback.manager.deviceId(); }
                     @Override public long playbackEpoch() { return connectPlayback.remoteState().optLong("playback_epoch"); }
                 });
-        discovery = new DiscoveryPlayback(player,
-                (method,path,body,callback) -> waveApi.sessionRequest(method,path,body,ownerOrigin,cookie,callback),
-                track -> TrackMediaItems.create(track,waveOffline,ownerOrigin,"original"),
-                () -> ownerOrigin.equals(waveApi.origin()) && cookie.equals(waveApi.cookie()));
         connectPlayback.wave(wave);
         ConnectSessionPlayer sessionPlayer=new ConnectSessionPlayer(player,connectPlayback,wave);
         mediaSession = new MediaSession.Builder(this, sessionPlayer)
@@ -585,7 +578,6 @@ public final class PlaybackService extends MediaSessionService {
 
     @Override public void onDestroy() {
         if(listeningStatistics!=null)listeningStatistics.close();
-        if(discovery!=null)discovery.close();
         if(wave!=null)wave.close();
         if(waveApi!=null)waveApi.close();
         if(waveOffline!=null)waveOffline.finish();

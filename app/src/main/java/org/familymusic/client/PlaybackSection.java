@@ -415,7 +415,6 @@ final class PlaybackSection extends MusicUi {
         String mediaId = controller.getCurrentMediaItem().mediaId;
         Track current = playbackTracks.get(mediaId);
         if(current==null)current=PlaybackService.waveTrack(mediaId);
-        if(current==null && PlaybackService.discovery()!=null)current=PlaybackService.discovery().track(mediaId);
         if(current==null)current=PlaybackService.connectTrack(mediaId);
         if (current == null && host.librarySection().adapter != null) for (Track track : host.librarySection().adapter.tracks()) if (track.id.equals(mediaId)) { current = track; break; }
         return current;
@@ -590,7 +589,6 @@ final class PlaybackSection extends MusicUi {
     }
 
     void savePlaybackState() {
-        if (PlaybackService.discovery()!=null && PlaybackService.discovery().active()) return;
         if(PlaybackService.waveActive())return;
         if(connectPreparing||PlaybackService.connectPreparing())return;
         if(host.connectRemoteActive())return;
@@ -642,7 +640,7 @@ final class PlaybackSection extends MusicUi {
             else host.setTrackLiked(current, !current.liked, -1);
         });
         fullDislike.setOnClickListener(view -> {
-            Track selected = currentTrack(); DiscoveryPlayback discovery = PlaybackService.discovery();
+            Track selected = currentTrack();
             if (selected == null || host.connectRemoteActive()) return;
             if (!selected.external && PlaybackService.waveActive()) {
                 boolean blocked = !selected.disliked;
@@ -664,19 +662,6 @@ final class PlaybackSection extends MusicUi {
                 });
                 return;
             }
-            if (!selected.external || discovery == null) return;
-            fullDislike.setEnabled(false);
-            discovery.feedback(selected,true,message -> {
-                if (!page.screen.isAttachedToWindow()) return;
-                fullDislike.setEnabled(true);
-                if (!message.isEmpty()) { toast(message); return; }
-                page.undoFeedback.setVisibility(View.VISIBLE);
-                page.undoFeedback.setOnClickListener(v -> discovery.feedback(selected,false,error -> {
-                    if (!page.screen.isAttachedToWindow()) return;
-                    if (error.isEmpty()) page.undoFeedback.setVisibility(View.GONE); else toast(error);
-                }));
-                updateFullPlayer();
-            });
         });
         Runnable playPrevious = () -> { if(host.connectRemoteActive())host.connectSection().connectManager.command("previous",new JSONObject());else seekPrevious(); };
         Runnable playNext = this::skipToNext;
@@ -751,7 +736,7 @@ final class PlaybackSection extends MusicUi {
             }
         }
         if (fullDislike != null) {
-            fullDislike.setVisibility(current != null && (current.external || PlaybackService.waveActive()) && !remotePlayback ? View.VISIBLE : View.GONE);
+            fullDislike.setVisibility(current != null && PlaybackService.waveActive() && !remotePlayback ? View.VISIBLE : View.GONE);
             fullDislike.setContentDescription(current != null && current.disliked ? "Отменить дизлайк" : "Не рекомендовать эту песню");
             fullDislike.setColorFilter(activity.getColor(current != null && current.disliked ? R.color.signal_danger : R.color.signal_muted));
         }

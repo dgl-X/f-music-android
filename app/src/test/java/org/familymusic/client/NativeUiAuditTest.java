@@ -236,15 +236,6 @@ public class NativeUiAuditTest {
         ScrollView reportScroll = new ScrollView(activity); reportScroll.addView(reportRoot);
         capture(activity, reportScroll, "problem-report-form");
 
-        DiscoveryPageViews discovery = new DiscoveryPageViews(activity, () -> {}, () -> {},
-                (url, image) -> artwork(image, url.hashCode()), track -> {}, (track, liked, completed) -> completed.run());
-        discovery.setFeedback((track, blocked, completed) -> completed.accept(""));
-        discovery.bind(tracks, tracks.get(0), true, false, "");
-        capture(activity, discovery.screen, "discoveries");
-        discovery.bind(new ArrayList<>(), null, false, true, "Подбираем музыку…");
-        capture(activity, discovery.screen, "discoveries-loading");
-        discovery.bind(new ArrayList<>(), null, false, false, "Источник временно недоступен. Попробуйте ещё раз.");
-        capture(activity, discovery.screen, "discoveries-error");
         RecommendationsViews recommendations = new RecommendationsViews(activity, ui::smallButton,
                 (url, image) -> artwork(image, url.hashCode()));
         capture(activity, recommendations.create(new JSONObject(), () -> {}, (selection, index, source) -> {}), "recommendations-empty");

@@ -988,7 +988,7 @@ public class MainActivityListsTest {
         new AppSettings(RuntimeEnvironment.getApplication()).putString("start_tab", "listen");
         try (Screen screen = new Screen()) {
             screen.queue.runNext(); screen.queue.runNext(); screen.pump();
-            assertNotNull(findText(screen.activity.getWindow().getDecorView(), "Открытия"));
+            assertNull(findText(screen.activity.getWindow().getDecorView(), "Открытия"));
             assertNotNull(findText(screen.activity.getWindow().getDecorView(), "Недавно слушали"));
             assertEquals(2, screen.opened.size());
             assertTrue(screen.opened.stream().noneMatch(url -> url.contains("queue=1") || url.contains("discovery-wave")));

@@ -290,55 +290,6 @@ final class LibrarySection extends MusicUi {
         });
     }
 
-    void showDiscoveries() { showDiscoveries(false); }
-
-    private void showDiscoveries(boolean autoStart) {
-        Dialog dialog = new Dialog(activity);
-        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        final DiscoveryPageViews[] page = new DiscoveryPageViews[1];
-        page[0] = new DiscoveryPageViews(activity, () -> {
-            if (host.connectRemoteActive()) { page[0].message("Сначала передайте воспроизведение на телефон"); return; }
-            DiscoveryPlayback discovery = PlaybackService.discovery();
-            if (discovery == null) { page[0].message("Плеер подключается. Попробуйте ещё раз."); return; }
-            discovery.start();
-        }, () -> host.playbackSection().openFullPlayer(),
-                (path, image) -> host.images().load(path, image), track -> {
-                    if (host.connectRemoteActive()) { page[0].message("Сначала передайте воспроизведение на телефон"); return; }
-                    DiscoveryPlayback discovery = PlaybackService.discovery();
-                    if (discovery != null) discovery.select(track.id);
-                }, (track, liked, completed) -> host.setTrackLiked(track, liked, -1, completed));
-        page[0].setFeedback((track, blocked, completed) -> {
-            DiscoveryPlayback discovery = PlaybackService.discovery();
-            if (discovery == null) completed.accept("Плеер недоступен");
-            else discovery.feedback(track,blocked,completed);
-        });
-        Handler handler = new Handler(Looper.getMainLooper());
-        Runnable refresh = new Runnable() {
-            public void run() {
-                if (!dialog.isShowing() || !host.uiAlive()) return;
-                DiscoveryPlayback discovery = PlaybackService.discovery();
-                if (discovery == null) page[0].bind(java.util.Collections.emptyList(), null, false, false, "Плеер подключается…");
-                else page[0].bind(discovery.queue(), discovery.current(), discovery.playing(), discovery.loading(), discovery.status());
-                handler.postDelayed(this, 700);
-            }
-        };
-        page[0].close.setOnClickListener(view -> dialog.dismiss());
-        host.registerReadDialog(dialog);
-        dialog.setOnDismissListener(view -> {
-            handler.removeCallbacksAndMessages(null);
-            host.unregisterReadDialog(dialog);
-        });
-        dialog.setContentView(page[0].screen);
-        dialog.show();
-        if (dialog.getWindow() != null) {
-            dialog.getWindow().setLayout(-1, -1);
-            dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
-        }
-        applySystemInsets(page[0].screen);
-        handler.post(refresh);
-        if (autoStart) page[0].startListening();
-    }
-
     void showRecommendations() {
         ReadScope scope = host.newNavigationScope();
         scope.get("/recommendations", new UiCallback() {
@@ -654,8 +605,6 @@ final class LibrarySection extends MusicUi {
         switch (route) {
             case "wave-play": selectLibraryTab("wave"); host.playbackSection().playWaveFromHome(); break;
             case "wave": selectLibraryTab("wave"); break;
-            case "discoveries": showDiscoveries(); break;
-            case "discoveries-play": showDiscoveries(true); break;
             case "recommendations": showRecommendations(); break;
             case "albums": showCatalogSections("albums"); break;
             case "artists": showCatalogSections("artists"); break;

@@ -77,8 +77,8 @@ public class NavigationHubViewsTest {
         assertNotNull(find(views.screen, "Моя волна"));
         find(views.screen, "▶  Слушать").performClick();
         assertEquals(java.util.Collections.singletonList("wave-play"), routes);
-        ((View) find(views.screen, "Открытия").getParent().getParent()).performClick();
-        assertEquals(java.util.Arrays.asList("wave-play", "discoveries"), routes);
+        ((View) find(views.screen, "Для вас").getParent().getParent()).performClick();
+        assertEquals(java.util.Arrays.asList("wave-play", "recommendations"), routes);
         org.json.JSONArray items = new org.json.JSONArray().put(new JSONObject().put("id", "one").put("title", "Первый"))
                 .put(new JSONObject().put("id", "two").put("title", "Второй"));
         int[] calls = {0};

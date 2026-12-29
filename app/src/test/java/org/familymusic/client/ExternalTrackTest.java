@@ -10,7 +10,7 @@ import static org.junit.Assert.*;
 
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk=28,application=Application.class)
-public class DiscoveryTrackTest {
+public class ExternalTrackTest {
     @Test public void externalStreamSurvivesMetadataRoundTripWithoutBecomingFederation() throws Exception {
         Track track = new Track(new JSONObject().put("id","hitmos:123")
                 .put("source_id","123").put("discovery_external",true)

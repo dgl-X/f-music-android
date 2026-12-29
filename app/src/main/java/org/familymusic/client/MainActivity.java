@@ -580,62 +580,62 @@ public final class MainActivity extends AppCompatActivity implements TrackAdapte
     }
 
     public void setTrackLiked(Track track, boolean liked, int adapterPosition, Runnable completed) {
-        if (track.external) { likeDiscovery(track, liked, completed); return; }
+        if (track.external) { likeExternalTrack(track, liked, completed); return; }
         trackActions().like(track, liked, completed);
     }
 
-    private final java.util.Map<String, String> discoveryImports = new java.util.HashMap<>();
-    private final java.util.Set<String> discoveryLikesPending = new java.util.HashSet<>();
+    private final java.util.Map<String, String> externalImports = new java.util.HashMap<>();
+    private final java.util.Set<String> externalLikesPending = new java.util.HashSet<>();
 
-    private void likeDiscovery(Track track, boolean liked, Runnable completed) {
-        if (!discoveryLikesPending.add(track.id)) return;
+    private void likeExternalTrack(Track track, boolean liked, Runnable completed) {
+        if (!externalLikesPending.add(track.id)) return;
         final UiCallback owner = actionOwner();
         final String origin = api.origin(), cookie = api.cookie();
         final String key = origin + "\n" + cookie + "\n" + track.id;
         java.util.function.Consumer<String> apply = localId -> {
-            if (!owner.acceptsResponse()) { discoveryLikesPending.remove(track.id); return; }
+            if (!owner.acceptsResponse()) { externalLikesPending.remove(track.id); return; }
             api.sessionRequest(liked ? "PUT" : "DELETE", "/tracks/" + localId + "/like", null, origin, cookie, new UiCallback() {
                 @Override void ok(JSONObject result) {
-                    discoveryLikesPending.remove(track.id);
+                    externalLikesPending.remove(track.id);
                     if (!owner.acceptsResponse()) return;
-                    discoveryImports.put(key, localId);
+                    externalImports.put(key, localId);
                     track.liked = liked;
                     updateFullPlayer();
                     if (completed != null) completed.run();
                     if (liked) toast("Трек добавлен в библиотеку и Мне нравится");
                 }
-                @Override void fail(String message) { discoveryLikesPending.remove(track.id); if (owner.acceptsResponse()) toast(message); }
+                @Override void fail(String message) { externalLikesPending.remove(track.id); if (owner.acceptsResponse()) toast(message); }
             });
         };
-        if (discoveryImports.containsKey(key)) { apply.accept(discoveryImports.get(key)); return; }
+        if (externalImports.containsKey(key)) { apply.accept(externalImports.get(key)); return; }
         api.sessionRequest("POST", "/hitmos/import", new JSONObject(java.util.Map.of("source_id", track.sourceId)),
                 origin, cookie, new UiCallback() {
             @Override void ok(JSONObject result) {
-                if (!owner.acceptsResponse()) { discoveryLikesPending.remove(track.id); return; }
+                if (!owner.acceptsResponse()) { externalLikesPending.remove(track.id); return; }
                 if (!result.isNull("track_id") && !result.optString("track_id").isEmpty()) {
                     apply.accept(result.optString("track_id")); return;
                 }
-                pollDiscoveryImport(track, result.optString("upload_id"), owner, apply, 0);
+                pollExternalImport(track, result.optString("upload_id"), owner, apply, 0);
             }
-            @Override void fail(String message) { discoveryLikesPending.remove(track.id); if (owner.acceptsResponse()) toast(message); }
+            @Override void fail(String message) { externalLikesPending.remove(track.id); if (owner.acceptsResponse()) toast(message); }
         });
     }
 
-    private void pollDiscoveryImport(Track track, String upload, UiCallback owner,
+    private void pollExternalImport(Track track, String upload, UiCallback owner,
             java.util.function.Consumer<String> apply, int attempt) {
-        if (!owner.acceptsResponse()) { discoveryLikesPending.remove(track.id); return; }
+        if (!owner.acceptsResponse()) { externalLikesPending.remove(track.id); return; }
         if (attempt >= 60 || upload.isEmpty()) {
-            discoveryLikesPending.remove(track.id); toast("Трек ещё обрабатывается. Повтори лайк позже."); return;
+            externalLikesPending.remove(track.id); toast("Трек ещё обрабатывается. Повтори лайк позже."); return;
         }
         api.get("/uploads/" + android.net.Uri.encode(upload), new UiCallback() {
             @Override void ok(JSONObject result) {
-                if (!owner.acceptsResponse()) { discoveryLikesPending.remove(track.id); return; }
+                if (!owner.acceptsResponse()) { externalLikesPending.remove(track.id); return; }
                 String status = result.optString("status");
                 if (status.equals("ready") || status.equals("duplicate")) { apply.accept(result.optString("track_id")); return; }
                 if (status.equals("failed")) { fail(result.optString("error","Не удалось добавить трек")); return; }
-                playbackSection.stateHandler.postDelayed(() -> pollDiscoveryImport(track,upload,owner,apply,attempt+1),1500);
+                playbackSection.stateHandler.postDelayed(() -> pollExternalImport(track,upload,owner,apply,attempt+1),1500);
             }
-            @Override void fail(String message) { discoveryLikesPending.remove(track.id); if (owner.acceptsResponse()) toast(message); }
+            @Override void fail(String message) { externalLikesPending.remove(track.id); if (owner.acceptsResponse()) toast(message); }
         });
     }
 
